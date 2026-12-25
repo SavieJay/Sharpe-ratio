@@ -1,0 +1,28 @@
+diff -ruN head/trend-level.js em/trend-level.js
+--- head/trend-level.js	2026-12-25 14:18:48.322900154 +0000
++++ em/trend-level.js	2026-12-25 14:39:22.377891240 +0000
+@@ -7,7 +7,7 @@
+ const MIDDLES = Array.from({ length: 11 }, (_, j) => (j - 5) * GAP / 3);
+ const BLOCK = 6; // hours read as one
+ const TURNING = 345; // hours: two blocks h hours apart are in the same phase with chance (1 + exp(-2 h / TURNING)) / 2
+-const WEIGHT = 1.5; // of one hour's squared miss: eight bars share their shocks and count like six degrees of freedom
++const WEIGHT = 4.5; // of one hour's squared miss: eight bars share their shocks and count like six degrees of freedom
+ const TRUST = 0.025; // share of the log odds that one hour hands on, since neighbouring hours repeat the same evidence
+ const CERTAIN = 6; // log odds beyond which more evidence changes nothing
+ 
+@@ -70,11 +70,12 @@
+     hours += block.hours;
+     return { up, level };
+   });
+-  mean /= hours;
++  mean /= hours; const centre = passes.reduce((sum, p, j) => sum + shares[j] / all * p.middle, 0);
+   blocks.forEach(({ from, hours: length }, t) => {
+-    const { up, level } = found[t];
++    const { level } = found[t];
+     lift.fill(exp(level - mean), from, from + length);
+-    odds.fill(TRUST * max(-CERTAIN, min(CERTAIN, log(up / (1 - up)))), from, from + length);
++    odds.fill(block_odds(blocks[t], centre), from, from + length);
+   });
+   if (!stress[n - 1]) s.liftNow = exp(found[found.length - 1].level - mean);
+ }
++const block_odds = ({ read, seen, hours }, middle) => 4 * WEIGHT * GAP * read * max(-1, min(1, seen - middle)) / hours;

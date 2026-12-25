@@ -1,0 +1,136 @@
+# Research notes: looking for a change that raises the Sharpe ratio
+
+Made against the campaign's head `aafda5b4c6c7b2895965ceee9ff869ad481bce4e`, 25 December 2026.
+
+## What a change has to do
+
+On 256 hidden paths of 504 scored hours, a candidate needs t = (gain − margin) / SE ≥ 4.25, where the margin is the larger
+of 0.10 and 5% of the head's Sharpe ratio. It also needs a mean gross exposure of at least 0.50 and a gain that stays above 0
+at doubled costs. With the head at 4.3 to 5.3 and the standard errors below, that is a gain of about 0.4 to 0.55.
+
+## Result
+
+No candidate comes close. `t@256` is the campaign's own test, scaled to 256 paths; gains are against the head on the same
+paths. The simulated paths come from the stand-in generator here, **not** from the campaign's.
+
+| Candidate | Paths | Gain | t@256 | Exposure | Gain at 2x costs |
+|---|---|---|---|---|---|
+| `r25`: older sleeves' weight 55 → 25 | 256 simulated | +0.27 | 0.24 | 0.486 | +0.16 |
+| `r25g`: the same, more exposure | 256 simulated | +0.20 | −1.41 | 0.525 | +0.09 |
+| `r10`: weight 10 | 256 simulated | +0.21 | −0.67 | 0.547 | +0.05 |
+| `r25` | 32 public samples | −0.10 ± 0.13 | | 0.469 | −0.25 |
+| `r25g` | 32 public samples | −0.15 ± 0.10 | | 0.508 | −0.30 |
+| `r10` | 32 public samples | −0.49 ± 0.17 | | 0.523 | −0.74 |
+
+Over the other simulated markets tried, `r25` gained 0.22 to 0.45 at an exposure of 0.45 to 0.52, with t between −0.9 and 2.5
+on 256 paths. One run of 128 paths scaled to t = 5.33; the same market on 256 paths gave 2.47 and, on other seeds, −0.91.
+
+## What was learned
+
+1. **The noise inside an hour is every symbol's own.** In the samples the first five-minute step has a cross-symbol
+   correlation of 0.00. The first version of `gen.mjs` shared it (0.68), which made bar widths far too noisy and inflated the
+   gains of sizing changes. Results from before that fix are not quoted here.
+2. **The fixed simulator roughly reproduces the campaign's credit history.** Shrunk gains of the last four credited changes,
+   against the published class: 0.45 (class 0.25 to 0.5), 0.38 (0.5 to 1, so too low), 0.53 (0.5 to 1), 0.53 (0.5 to 1). Their
+   t@256 is 3.3, 2.9, 3.8 and 4.9, and all four passed 4.25, so it errs low if anything.
+3. **The public samples are a weak judge.** They score 336 hours against the check's 504 and there are only 32. The last
+   credited change shows a gain of 0.00 ± 0.16 on them.
+4. **The head's forecast is well calibrated.** In simulation the older sleeves' book adds nothing beyond it (0.01 ± 0.02);
+   on the samples there is a weak hint that it does (0.22 ± 0.13). Leaning on the forecast lowers exposure, so the 0.50 floor
+   takes back much of the gain.
+5. **The head underuses the bar widths, but that is worth nothing.** It assumes a noise of 0.58 in an hour's log width; the
+   samples show about 0.33. Sharper labels fit the drifts better (log likelihood 66.1 → 68.3) but change the Sharpe ratio by
+   −0.02 ± 0.03 (`em`). The reading stays right for only 65 to 69% of hours, because clustered variance absorbs most of a new
+   level and a path switches only a few times. Knowing the regime exactly is worth +0.28 (`jphase`).
+6. **Reversion is there, and too weak to trade.** The samples favour slow reversion on some paths (0.4 to 0.8% of the gap an
+   hour). On top of `r25`, a reader for it (`pull`) changes the gain by −0.16 where there is none and by −0.11 and −0.02 in two
+   markets that have it.
+7. **The drifts are modelled well.** Persistence, scaling with volatility, correlation between symbols, a market-wide drift and
+   strength by regime were all tested by likelihood. None improves the log likelihood on the head's form by more than about 0.5,
+   apart from the sharper labels above. Letting single symbols differ in strength gains at most 1.7 (WETH weaker), which is
+   what chance gives over that many tries.
+8. **Pool depth says nothing more.** It does not lead returns (correlation −0.005 ± 0.003 at best) and does not differ between
+   calm and trending hours (+0.011 ± 0.012).
+9. **Execution is close to its limit.** The book turns over about once per path, most of it the first entry.
+
+Knowing every drift exactly would be worth about +2.6 (`oracle`), but that is not something prices reveal in time.
+
+## Limits
+
+- `gen.mjs` is a guess at the process, built from the campaign's DESIGN.md and measurements on the public samples. Its drift
+  model has the same form as the head's, so it cannot show gains from structure that neither of them has.
+- Many settings were tried on the same 32 samples. Treat small differences there as noise.
+- Nothing here was run through the campaign's code gate or its real check.
+
+## Running it
+
+Needs Node 22, Python 3 with numpy and scipy, git and `patch`. Run everything from this folder.
+
+```bash
+bash setup.sh
+```
+
+```bash
+node run.mjs 256 500000 '{}' ./v/head ./v/r25 ./v/r25g ./v/r10
+```
+
+```bash
+node run.mjs 32 0 '{"samples":1}' ./v/head ./v/r25 ./v/r25g ./v/r10
+```
+
+The arguments are the number of paths, the first seed, changes to the generator's settings, then the strategies, with the
+baseline first. `CHAIN=1` compares each strategy with the one before it. The credit history is:
+
+```bash
+CHAIN=1 node run.mjs 192 90000 '{}' ./hist/h4 ./hist/h5 ./hist/h6 ./hist/h7 ./hist/h8
+```
+
+The regime ceiling, and the reversion reader in one of its three markets:
+
+```bash
+node run.mjs 256 80000 '{}' ./v/j_50_4.1 ./v/jem ./v/jphase ./v/oracle
+```
+
+```bash
+node run.mjs 128 400000 '{"revMix":[[0.1,1e9,0.005],[0.3,12,0.009]]}' ./v/head ./v/r25 ./v/pull
+```
+
+The other two markets are `{"rev":0}` and `{"revMix":[[0.12,1e9,0.008],[0.12,72,0.012]]}`.
+
+### Files
+
+| File | Purpose |
+|---|---|
+| `setup.sh` | Fetches the campaign, builds the variants into `v/` and every credited version into `hist/` |
+| `variants/*.patch` | Each strategy as a difference from the head |
+| `gen.mjs` | Stand-in market generator |
+| `run.mjs` | Runs strategies on the same paths and applies the campaign's paired test |
+| `cache.mjs`, `tune.mjs`, `book.mjs` | Record each decision's inputs once, then replay sizing rules quickly |
+| `t3.mjs`, `s2.mjs`, `h1.mjs` | Scan sizing settings, search them with held-out paths, split gains by window |
+| `c1.mjs`, `att.mjs` | Forecast calibration by group, profit by symbol |
+| `dump.mjs`, `dumpb.mjs`, `dumps.mjs` | Write the head's volatility fits for the samples and for simulated paths |
+| `d1.py`, `e1.py`, `e2.py` | Likelihood tests of the drift model |
+| `g1.mjs`, `g2.mjs`, `w1.mjs`, `x1.mjs`, `x2.py`, `x3.py` | Regime reading and bar widths |
+| `a3.py`, `a7.py`, `a8.py`, `b1.py` | Reversion |
+| `dp.mjs`, `dp.py` | Pool depth |
+
+The Python scripts read files the Node ones write. Build those first:
+
+```bash
+node dump.mjs && node dumpb.mjs && node dp.mjs && node x1.mjs smp && node x1.mjs sim
+```
+
+```bash
+node dumps.mjs '{"rev":0}' fs0.json && node dumps.mjs '{"rev":1,"revG":[0.4,1]}' fs1.json && node dumps.mjs '{"rev":1,"revG":[0.15,0.4]}' fs2.json
+```
+
+```bash
+node cache.mjs B 400 130000 '{}' && node cache.mjs C 400 140000 '{}' && node cache.mjs samples && node cache.mjs warp
+```
+
+`t3.mjs` and `att.mjs` read a cache called `A`, built the same way: `node cache.mjs A 400 10000 '{}'`.
+
+## Licence of the campaign's code
+
+The patches, `book.mjs` and the generated `blocks.mjs` come from the campaign's strategy, which is under the MIT licence in
+`LICENSE-campaign`. Its sample data has no licence yet, so none of it, nor anything derived path by path, is stored here.

@@ -1,0 +1,45 @@
+diff -ruN head/index.js oracle/index.js
+--- head/index.js	2026-12-25 14:18:48.322775090 +0000
++++ oracle/index.js	2026-12-25 14:19:01.602656972 +0000
+@@ -227,8 +227,8 @@
+   return quantiseWeights(holder.curBook);
+ }
+ 
+-export function createStrategy() {
+-  const joint = createJointBook();
++export function createStrategy(truth) {
++  const joint = createJointBook(truth);
+   const estimate = createForecast(joint);
+   const execute = createExecution();
+   const baseline = createBaselineSleeve();
+diff -ruN head/joint-book.js oracle/joint-book.js
+--- head/joint-book.js	2026-12-25 14:18:48.322791360 +0000
++++ oracle/joint-book.js	2026-12-25 14:19:01.602549937 +0000
+@@ -12,8 +12,8 @@
+ const WARMUP = 168;
+ const WINDOW = 504; // scored hours
+ const EVERY = 12; // hours between two decisions, besides the switches of the stress regime
+-const AVERSION = 38; // risk aversion per unit of hourly variance
+-const REFERENCE = 55; // the same for the reference book, which keeps the result closer to it than an even share would
++const AVERSION = 80; // risk aversion per unit of hourly variance
++const REFERENCE = 0; // the same for the reference book, which keeps the result closer to it than an even share would
+ const HOLD = 67; // hours over which a trade has to earn its cost, growing with the cube root of the prefix
+ const WIND_DOWN = 100; // hours before the end from which trades have less and less time to pay
+ const STRESS_HOLD = 0.28;
+@@ -99,13 +99,14 @@
+ }
+ 
+ /** `observe` takes every closed hour, `decide` returns the target weights, or null before the warm-up is over. */
+-export function createJointBook() {
++export function createJointBook(truth) {
+   const vol = createVolatility(), variance = new Float64Array(M);
+   let held = new Float64Array(M), elapsed = -1, stressed = 0;
+ 
+   function target(costs, reference) {
+     vol.fit();
+-    const view = outlook(vol, forecast(vol), stressed), implied = impliedReturns(reference, view);
++    const fc = forecast(vol), g = truth.reg[vol.n], f = g === 2 ? 0.8 : g === 1 ? 1.2 : 0.8; for (let i = 0; i < M; i++) fc.drift[i] = truth.mu[i] * f;
++    const view = outlook(vol, fc, stressed), implied = impliedReturns(reference, view);
+     const aversion = AVERSION * (stressed ? STRESS_AVERSION : 1) + REFERENCE;
+     const left = min(1, max(0.1, (WINDOW - elapsed) / WIND_DOWN));
+     const hold = HOLD * cbrt((vol.n + 1) / WARMUP) * left * (stressed ? STRESS_HOLD : 1);

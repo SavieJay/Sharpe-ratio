@@ -1,0 +1,5 @@
+import { book, BASE } from './tune.mjs'; import { readFileSync } from 'node:fs';
+const S=['CBBTC','FART','JITO','POPCAT','RAY','SOL','WETH','WIF'];
+for (const tag of ['A','warp','samples']) { const P=[0,1,2,3].flatMap(j=>JSON.parse(readFileSync(`cache_${tag}_${j}.json`)).map((x,q)=>({...x,id:j+4*q})));
+  for (const [n,o] of Object.entries({refonly:{A:.001,R:93},r0:{A:50,R:0,nu:4.6e-5}})) { const Z=()=>new Float64Array(8), att={pnl:Z(),g:Z(),net:Z(),cost:Z()}; let H=0; const pp=[]; let sum=0,sq=0; for(const x of P){ const b=book(x,{scale:1,...BASE,...o,att}); H+=b.r.length; const m=b.r.reduce((a,c)=>a+c,0); sum+=m; sq+=b.r.reduce((a,c)=>a+c*c,0); pp.push([x.id,m/b.r.length*8760]); }
+    const y=8760/H, sd=Math.sqrt(sq/H*8760); console.log(tag,n,'ann ret',(sum*y).toFixed(3),'vol',sd.toFixed(3),'SR',(sum*y/sd).toFixed(2),'\n   pnl/vol',[...att.pnl].map((v,i)=>S[i]+' '+(v*y/sd).toFixed(2)).join('  '),'\n   cost',[...att.cost].map(v=>(v*y/sd).toFixed(2)).join(' '),' gross',[...att.g].map(v=>(v/H).toFixed(3)).join(' '),' net',[...att.net].map(v=>(v/H).toFixed(3)).join(' ')); } }

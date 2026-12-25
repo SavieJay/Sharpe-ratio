@@ -1,0 +1,11 @@
+# built by research/setup.sh or by the scripts; the campaign's sample data is not redistributed here
+research/campaign/
+research/v/
+research/hist/
+research/blocks.mjs
+research/*.json
+__pycache__/
+# never commit keys
+*keypair*.json
+.makefun/
+.env*

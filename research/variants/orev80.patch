@@ -1,0 +1,70 @@
+diff -ruN head/index.js orev80/index.js
+--- head/index.js	2026-12-25 14:18:48.322775090 +0000
++++ orev80/index.js	2026-12-25 14:44:57.305115948 +0000
+@@ -227,8 +227,8 @@
+   return quantiseWeights(holder.curBook);
+ }
+ 
+-export function createStrategy() {
+-  const joint = createJointBook();
++export function createStrategy(truth) {
++  const joint = createJointBook(truth);
+   const estimate = createForecast(joint);
+   const execute = createExecution();
+   const baseline = createBaselineSleeve();
+diff -ruN head/joint-book.js orev80/joint-book.js
+--- head/joint-book.js	2026-12-25 14:18:48.322791360 +0000
++++ orev80/joint-book.js	2026-12-25 14:44:57.306816914 +0000
+@@ -12,13 +12,13 @@
+ const WARMUP = 168;
+ const WINDOW = 504; // scored hours
+ const EVERY = 12; // hours between two decisions, besides the switches of the stress regime
+-const AVERSION = 38; // risk aversion per unit of hourly variance
+-const REFERENCE = 55; // the same for the reference book, which keeps the result closer to it than an even share would
++const AVERSION = 55; // risk aversion per unit of hourly variance
++const REFERENCE = 25; // the same for the reference book, which keeps the result closer to it than an even share would
+ const HOLD = 67; // hours over which a trade has to earn its cost, growing with the cube root of the prefix
+ const WIND_DOWN = 100; // hours before the end from which trades have less and less time to pay
+ const STRESS_HOLD = 0.28;
+ const STRESS_AVERSION = 1.3;
+-const GROSS_BONUS = 4.1e-5; // per hour and unit of gross: fills the book where it adds least risk
++const GROSS_BONUS = 4.6e-5; // per hour and unit of gross: fills the book where it adds least risk
+ const LONG_RUN = 0.75; // weight of the long-run variance against the current one in the variance ahead
+ const LASTING_LIFT = 0.75; // share of the present trend level's excess variance that the coming hours keep on average
+ // Trades fill at opens, after an hour's first five-minute step. What is random in that step is every symbol's own and
+@@ -27,6 +27,7 @@
+ const MARKET_VARIANCE = 1.13 - FILL_NOISE; // with jumps, per unit of the model's market level
+ const OWN_VARIANCE = 1.38 - FILL_NOISE / 3; // the same for an own level, the scale of a Student shock
+ const LINKED_VARIANCE = 0.7; // part of the pair's own variance that its shared shocks explain at a correlation of one
++const AHEAD = 80;
+ const PAIR_SWEEPS = 5;
+ 
+ // Best weight of one symbol for 0.5 v x^2 - g x + k |x - held| + price |x|: the better of a long and a short position.
+@@ -74,9 +75,10 @@
+ }
+ 
+ // Expected log returns per hour over the coming days, and how much of their own shocks JITOSOL and SOL share.
+-function forecast(vol) {
++function forecast(vol, truth) {
+   const pair = readPair(vol), drift = driftAhead(vol, pair.link);
+   drift[JITOSOL] += pair.weight * (drift[SOL] - drift[JITOSOL]) + pair.move;
++  if (truth.revOn) { const x = truth.xs[vol.n], keep = truth.rphi ** AHEAD; for (let i = 0; i < M; i++) drift[i] -= x[i] * (1 - keep) / AHEAD; }
+   return { drift, link: pair.link };
+ }
+ 
+@@ -99,13 +101,13 @@
+ }
+ 
+ /** `observe` takes every closed hour, `decide` returns the target weights, or null before the warm-up is over. */
+-export function createJointBook() {
++export function createJointBook(truth) {
+   const vol = createVolatility(), variance = new Float64Array(M);
+   let held = new Float64Array(M), elapsed = -1, stressed = 0;
+ 
+   function target(costs, reference) {
+     vol.fit();
+-    const view = outlook(vol, forecast(vol), stressed), implied = impliedReturns(reference, view);
++    const view = outlook(vol, forecast(vol, truth), stressed), implied = impliedReturns(reference, view);
+     const aversion = AVERSION * (stressed ? STRESS_AVERSION : 1) + REFERENCE;
+     const left = min(1, max(0.1, (WINDOW - elapsed) / WIND_DOWN));
+     const hold = HOLD * cbrt((vol.n + 1) / WARMUP) * left * (stressed ? STRESS_HOLD : 1);

@@ -1,0 +1,33 @@
+diff -ruN head/index.js rec/index.js
+--- head/index.js	2026-12-25 14:18:48.322775090 +0000
++++ rec/index.js	2026-12-25 14:24:38.364907689 +0000
+@@ -227,8 +227,8 @@
+   return quantiseWeights(holder.curBook);
+ }
+ 
+-export function createStrategy() {
+-  const joint = createJointBook();
++export function createStrategy(log) {
++  const joint = createJointBook(log);
+   const estimate = createForecast(joint);
+   const execute = createExecution();
+   const baseline = createBaselineSleeve();
+diff -ruN head/joint-book.js rec/joint-book.js
+--- head/joint-book.js	2026-12-25 14:18:48.322791360 +0000
++++ rec/joint-book.js	2026-12-25 14:24:38.364797225 +0000
+@@ -99,13 +99,14 @@
+ }
+ 
+ /** `observe` takes every closed hour, `decide` returns the target weights, or null before the warm-up is over. */
+-export function createJointBook() {
++export function createJointBook(log) {
+   const vol = createVolatility(), variance = new Float64Array(M);
+   let held = new Float64Array(M), elapsed = -1, stressed = 0;
+ 
+   function target(costs, reference) {
+     vol.fit();
+     const view = outlook(vol, forecast(vol), stressed), implied = impliedReturns(reference, view);
++    log.push({ e: elapsed, n: vol.n, s: stressed, mu: [...view.mu], im: [...implied], v: [...view.idio], b: [...view.beta], m: view.market, sh: view.shared, c: [...costs] });
+     const aversion = AVERSION * (stressed ? STRESS_AVERSION : 1) + REFERENCE;
+     const left = min(1, max(0.1, (WINDOW - elapsed) / WIND_DOWN));
+     const hold = HOLD * cbrt((vol.n + 1) / WARMUP) * left * (stressed ? STRESS_HOLD : 1);

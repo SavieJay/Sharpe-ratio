@@ -1,0 +1,199 @@
+diff -ruN head/trend-level.js imm/trend-level.js
+--- head/trend-level.js	2026-12-25 14:18:48.322900154 +0000
++++ imm/trend-level.js	2026-12-25 14:41:40.262587757 +0000
+@@ -1,80 +1,92 @@
+ // A trending market swings a little wider than a calm one, and the drifts are at their strongest while it trends. Outside
+-// stress the variance of the whole market therefore moves between two levels, GAP above and below an unknown middle, and the
+-// width of the bars tells which one rules: a forward and a backward pass over blocks of hours for a row of possible middles,
+-// mixed by how well each explains the path. A path that shows a single level keeps even odds.
++// stress the variance of the whole market therefore moves between two levels, GAP above and below its middle. Clustering
++// hides a new level within a day: its shocks look large at first, the clustered variance follows them, and the bars are as
++// wide as expected again. So each phase is followed with a clustered variance of its own, as it would stand had that phase
++// ruled, and the bars tell in every hour which of the two foresaw their width better.
++import { SYMBOLS } from './universe.js';
++
+ const { exp, log, max, min } = Math;
++const M = SYMBOLS.length;
+ const GAP = log(1.12);
+-const MIDDLES = Array.from({ length: 11 }, (_, j) => (j - 5) * GAP / 3);
+-const BLOCK = 6; // hours read as one
+-const TURNING = 345; // hours: two blocks h hours apart are in the same phase with chance (1 + exp(-2 h / TURNING)) / 2
+-const WEIGHT = 1.5; // of one hour's squared miss: eight bars share their shocks and count like six degrees of freedom
+-const TRUST = 0.025; // share of the log odds that one hour hands on, since neighbouring hours repeat the same evidence
+-const CERTAIN = 6; // log odds beyond which more evidence changes nothing
++const LEVEL = [exp(-GAP), exp(GAP)];
++const TURNING = 345; // hours: two hours h apart are in the same phase with chance (1 + exp(-2 h / TURNING)) / 2
++const WEIGHT = 1 / (2 * 0.33 ** 2); // of one hour's squared miss in the log of the mean bar width
++const CAP = 1.2;
++const CERTAIN = 6;
++const TRUST = 0.025;
++const STAY = 0.5 * (1 + exp(-2 / TURNING));
+ 
+ /** Chance that the phase has changed after so many hours. */
+ export const turned = (hours) => 0.5 * (1 - exp(-2 * hours / TURNING));
+ 
+-// Blocks outside stress: first hour, length, and the log of the mean bar width against the model without the two levels.
+-function blocksOf({ n, stress, width, lift }) {
+-  const blocks = [];
+-  let block = null;
++export function followPhases(s, { MARKET, OWN, SHOCK_CAP, WITNESS, rangeSeen, BURN }) {
++  const { n, r, v, stress, beta, own, market, hod, shape, ok, lift, odds } = s;
++  const hm = [1, 1], hi = [new Float64Array(M).fill(1), new Float64Array(M).fill(1)];
++  const p = [0.5, 0.5], past = new Float64Array(n), like = new Float64Array(2 * n).fill(1), iv = new Float64Array(M);
++  let middle = s.middle || 0, miss = 0, seenHours = 0;
+   for (let t = 0; t < n; t++) {
+-    if (stress[t]) { block = null; continue; }
+-    if (!block || block.hours === BLOCK) {
+-      block = { from: t, fresh: !block, hours: 0, read: 0, sum: 0 };
+-      blocks.push(block);
++    const row = t * M, base = shape[hod[t]] * (stress[t] ? s.stressed ** 2 : 1);
++    if (stress[t]) p[0] = p[1] = 0.5;
++    else { const q = p[1] * STAY + p[0] * (1 - STAY); mixStates(hm, hi, p, q); p[1] = q; p[0] = 1 - q; }
++    const e2 = [0, 0];
++    for (let k = 0; k < 2; k++) {
++      const level = base * (stress[t] ? 1 : LEVEL[k]), m = market * hm[k] * level;
++      let num = 0, den = 1 / m, width = 0;
++      for (let i = 0; i < M; i++) {
++        iv[i] = own[i] * hi[k][i] * level;
++        const w = WITNESS[i] * beta[i] / iv[i], all = beta[i] * beta[i] * m + iv[i];
++        num += w * r[row + i];
++        den += w * beta[i];
++        width += min(5, v[row + i] / rangeSeen(r[row + i] ** 2 / all) / all) / M;
++      }
++      e2[k] = max(-CAP, min(CAP, log(max(0.05, width)) - middle));
++      const f = num / den, shock = min(SHOCK_CAP, (f * f + 1 / den) / m);
++      hm[k] = 1 - MARKET.shock * MARKET.square - MARKET.keep + hm[k] * (MARKET.keep + MARKET.shock * shock);
++      for (let i = 0; i < M; i++) {
++        const e = r[row + i] - beta[i] * f, z2 = min(SHOCK_CAP, (e * e + beta[i] * beta[i] / den) / iv[i]);
++        hi[k][i] = 1 - OWN.shock * OWN.square - OWN.keep + hi[k][i] * (OWN.keep + OWN.shock * z2);
++      }
++    }
++    if (!stress[t] && ok[t] && t >= BURN) {
++      const a = -WEIGHT * e2[0] ** 2, b = -WEIGHT * e2[1] ** 2, top = max(a, b);
++      like[2 * t] = exp(a - top);
++      like[2 * t + 1] = exp(b - top);
++      miss += p[0] * e2[0] + p[1] * e2[1];
++      seenHours++;
++      const all = p[0] * like[2 * t] + p[1] * like[2 * t + 1];
++      p[0] *= like[2 * t] / all;
++      p[1] *= like[2 * t + 1] / all;
+     }
+-    block.hours++;
+-    if (width[t] >= 0) { block.read++; block.sum += width[t] * lift[t]; }
++    past[t] = p[1];
+   }
+-  return blocks.map((b) => ({ ...b, seen: b.read ? log(max(0.1, b.sum / b.read)) : 0 }));
++  s.middle = max(-0.4, min(0.4, middle + 0.8 * miss / (seenHours + 24)));
++  smooth(s, past, like);
+ }
+ 
+-// One middle: chance of the upper level in every block given the whole path, and the log likelihood.
+-function readAround(middle, blocks) {
+-  const n = blocks.length, up = new Float64Array(n), high = new Float64Array(n), low = new Float64Array(n);
+-  let chance = 0.5, total = 0;
+-  blocks.forEach(({ read, seen, fresh, hours }, t) => {
+-    const a = -WEIGHT * read * (seen - middle - GAP) ** 2, b = -WEIGHT * read * (seen - middle + GAP) ** 2, top = max(a, b);
+-    high[t] = exp(a - top);
+-    low[t] = exp(b - top);
+-    const s = turned(hours), before = fresh ? 0.5 : chance * (1 - s) + (1 - chance) * s;
+-    const sum = before * high[t] + (1 - before) * low[t];
+-    up[t] = chance = before * high[t] / sum;
+-    total += top + log(sum);
+-  });
+-  let later = 0.5; // what the blocks behind say about the upper level
+-  for (let t = n - 1; t >= 0; t--) {
+-    up[t] = up[t] * later / (up[t] * later + (1 - up[t]) * (1 - later));
+-    const a = later * high[t], q = a / (a + (1 - later) * low[t]), s = turned(blocks[t].hours);
+-    later = blocks[t].fresh ? 0.5 : q * (1 - s) + (1 - q) * s;
+-  }
+-  return { middle, up, total };
++// Before an hour each phase starts from the variances of both, weighted by how likely it was entered from either.
++function mixStates(hm, hi, p, up) {
++  const a = p[1] * STAY / up, b = p[0] * STAY / (1 - up);
++  const mix = (x, y) => [b * x + (1 - b) * y, a * y + (1 - a) * x];
++  [hm[0], hm[1]] = mix(hm[0], hm[1]);
++  for (let i = 0; i < M; i++) [hi[0][i], hi[1][i]] = mix(hi[0][i], hi[1][i]);
+ }
+ 
+-/** Sets for the model's next pass: lift, the variance level of every hour (mean one), and odds, the hour's share of the log
+- * odds that the market trends; liftNow is the level of the last hour. `width`: bar width per unit of the model's variance. */
+-export function readTrendLevel(s) {
+-  const { n, stress, lift, odds } = s, blocks = blocksOf(s);
+-  lift.fill(1, 0, n);
+-  odds.fill(0, 0, n);
+-  s.liftNow = 1;
+-  if (!blocks.length) return;
+-  const passes = MIDDLES.map((middle) => readAround(middle, blocks)), top = passes.reduce((best, p) => max(best, p.total), -Infinity);
+-  const shares = passes.map((p) => exp(p.total - top)), all = shares.reduce((sum, x) => sum + x, 0);
+-  let mean = 0, hours = 0;
+-  const found = blocks.map((block, t) => {
+-    let up = 0, level = 0;
+-    passes.forEach((p, j) => { up += shares[j] / all * p.up[t]; level += shares[j] / all * (p.middle + (2 * p.up[t] - 1) * GAP); });
+-    mean += block.hours * level;
+-    hours += block.hours;
+-    return { up, level };
+-  });
+-  mean /= hours;
+-  blocks.forEach(({ from, hours: length }, t) => {
+-    const { up, level } = found[t];
+-    lift.fill(exp(level - mean), from, from + length);
+-    odds.fill(TRUST * max(-CERTAIN, min(CERTAIN, log(up / (1 - up)))), from, from + length);
+-  });
+-  if (!stress[n - 1]) s.liftNow = exp(found[found.length - 1].level - mean);
++function smooth(s, past, like) {
++  const { n, stress, lift, odds } = s;
++  let later = 0.5, sum = 0, hours = 0;
++  const up = new Float64Array(n);
++  for (let t = n - 1; t >= 0; t--) {
++    if (stress[t]) { later = 0.5; up[t] = 0.5; continue; }
++    up[t] = past[t] * later / (past[t] * later + (1 - past[t]) * (1 - later));
++    const a = later * like[2 * t + 1], q = a / (a + (1 - later) * like[2 * t]);
++    later = q * STAY + (1 - q) * (1 - STAY);
++  }
++  for (let t = 0; t < n; t++) if (!stress[t]) { sum += (2 * up[t] - 1) * GAP; hours++; }
++  const mean = hours ? sum / hours : 0;
++  for (let t = 0; t < n; t++) {
++    lift[t] = stress[t] ? 1 : exp((2 * up[t] - 1) * GAP - s.recentre * mean);
++    odds[t] = stress[t] ? 0 : TRUST * max(-CERTAIN, min(CERTAIN, log(up[t] / (1 - up[t]))));
++  }
++  s.up = up;
++  s.liftNow = n && !stress[n - 1] ? lift[n - 1] : 1;
+ }
+diff -ruN head/volatility.js imm/volatility.js
+--- head/volatility.js	2026-12-25 14:18:48.322923986 +0000
++++ imm/volatility.js	2026-12-25 14:41:40.274702790 +0000
+@@ -3,7 +3,7 @@
+ // The market factor and every symbol's own part follow a GARCH(1,1) on their own standardised shocks (hm, hi). A bar's
+ // range shows the total variance of its hour, the closing returns split it between the market and the own part. Outside
+ // stress the whole market sits on one of two levels (lift), the wider one while it trends.
+-import { readTrendLevel } from './trend-level.js';
++import { followPhases } from './trend-level.js';
+ import { SYMBOLS } from './universe.js';
+ 
+ const { cos, exp, log, max, min, sin, sqrt, PI } = Math;
+@@ -39,6 +39,7 @@
+ 
+ // Twelve steps show less of the range when the hour travelled far: mean of barVariance per unit variance, given z^2.
+ const rangeSeen = (z2) => 1 - 0.132 * z2 / (1 + 0.16 * z2);
++const SETTINGS = { MARKET, OWN, SHOCK_CAP, WITNESS, rangeSeen, BURN };
+ 
+ function start(s) {
+   const total = new Float64Array(M);
+@@ -189,7 +190,7 @@
+     r: new Float64Array(HOURS * M), v: new Float64Array(HOURS * M), iv: new Float64Array(HOURS * M), mv: new Float64Array(HOURS),
+     hod: new Uint8Array(HOURS), ok: new Uint8Array(HOURS), stress: new Uint8Array(HOURS), shape: new Float64Array(24),
+     beta: Float64Array.from(BETA_START), own: new Float64Array(M), hi: new Float64Array(M), z: new Float64Array(M),
+-    width: new Float64Array(HOURS), lift: new Float64Array(HOURS).fill(1), odds: new Float64Array(HOURS), liftNow: 1,
++    width: new Float64Array(HOURS), lift: new Float64Array(HOURS).fill(1), odds: new Float64Array(HOURS), liftNow: 1, middle: 0, recentre: 1,
+   };
+   // r: log returns, v: barVariance of every symbol, edge: -1 when the pools just got thin (stress), 1 when they recovered
+   s.push = (hod, r, v, ok, edge) => {
+@@ -206,7 +207,7 @@
+   s.fit = () => {
+     const rounds = s.ready ? ROUNDS : FIRST_ROUNDS;
+     if (!s.ready) start(s);
+-    for (let k = 0; k < rounds; k++) { filter(s); fitLevels(s); fitBetas(s); readTrendLevel(s); }
++    for (let k = 0; k < rounds; k++) { filter(s); fitLevels(s); fitBetas(s); followPhases(s, SETTINGS); }
+     filter(s);
+   };
+   return s;
