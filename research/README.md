@@ -33,7 +33,8 @@ on 256 paths. One run of 128 paths scaled to t = 5.33; the same market on 256 pa
 2. **The fixed simulator roughly reproduces the campaign's credit history.** Shrunk gains of the last four credited changes,
    against the published class: 0.45 (class 0.25 to 0.5), 0.38 (0.5 to 1, so too low), 0.53 (0.5 to 1), 0.53 (0.5 to 1). Their
    t@256 is 3.3, 2.9, 3.8 and 4.9, and all four passed 4.25, so it errs low if anything.
-3. **The public samples are a weak judge.** They score 336 hours against the check's 504 and there are only 32. The last
+3. **The public samples are a weak judge.** They score 336 hours against the check's 504, there are only 32, and the head was
+   tuned on them (third round). The last
    credited change shows a gain of 0.00 ± 0.16 on them.
 4. **The head's forecast is well calibrated.** In simulation the older sleeves' book adds nothing beyond it (0.01 ± 0.02);
    on the samples there is a weak hint that it does (0.22 ± 0.13). Leaning on the forecast lowers exposure, so the 0.50 floor
@@ -85,10 +86,46 @@ None shows a pattern of a size worth trading. The largest gaps are 2 to 3 standa
 
 **The spread.** The samples fit the head's assumption that 10% of paths revert best.
 
-**One thing stays unexplained.** On the samples the older sleeves alone match the head (+0.09) and the forecast alone trails it
-(−0.95), where the simulator expects about −0.45 and +0.25. That is 2 to 4 standard deviations, and it does not hang on a few
-lucky paths. Earlier contributors tuned those sleeves on these same samples, which would produce such a gap, but so would
-structure that the simulator lacks. Anyone going on from here should start with this.
+**One open question** was why the older sleeves do better on the samples than in simulation. The third round answers it.
+
+## Third round: the older sleeves on the public samples
+
+On the samples the older sleeves alone match the head (+0.09) and the forecast alone trails it (−0.95), where the simulator
+expects about −0.45 and +0.25. **Most of that looks like tuning to those 32 paths, not a pattern the forecast misses.**
+
+- **Where it starts.** Against the forecast, the gap between samples and simulator goes from +1.4 to +2.5 with the fourth
+  credited version, which only gave more weight to the daily drift sleeve (`hist/h4/drift.js`).
+- **Nudging the sleeve's 17 constants.** On the samples the published values beat all 100 randomly nudged versions (6.24 against
+  a mean of 4.89). In simulation they beat 45 of 100 (1.74 against 1.73). A real effect would survive small changes.
+- **The campaign's own check agrees with the simulator.** Nobody could tune to its hidden paths. Shrunk gains against the
+  published class:
+
+  | Credited change | Campaign's class | Public samples | Simulator |
+  |---|---|---|---|
+  | 1 | 1 to 2 | 1.29 | 1.09 |
+  | 3 | 0.5 to 1 | 1.14 | 0.53 |
+  | 4 | 0.5 to 1 | 1.14 | 0.45 |
+  | 5 | 0.25 to 0.5 | 0.05 | 0.53 |
+  | 6 | 0.5 to 1 | 0.18 | 0.40 |
+  | 7 | 0.5 to 1 | 0.39 | 0.43 |
+  | 8 | 0.5 to 1 | 0.00 | 0.52 |
+
+  The samples miss the class by 1.41 in all, the simulator by 0.25. (Change 2 left the strategy as it was.)
+- **No part of the forecast is to blame.** Switching off its strengths, regimes, stress discount, tail weights, volatility
+  weights or pair link one at a time (`a_*`) never recovers the gap.
+- **Pool depth** matters more to the sleeve on the samples (−0.91 without it, +0.05 in simulation), but it leads neither
+  volatility nor returns there. The samples have a little more stress (15% of hours against 12%); matching that does not close
+  the gap.
+- **Carrying the sleeve's idea over fails.** Sizing the forecast by its own recent success (`conf`) lowers the gain from +0.24 to
+  +0.14 in simulation and from −0.10 to −0.44 on the samples.
+
+What is not settled: tuned constants explain a bit under half of the sleeve's gap (3.0 falls to 1.7). The rest is 1.8 standard
+errors, so chance could produce it, as could choices of form that were also made on these samples. Nine momentum rules nobody
+tuned (`v/m_*`) show no gap, but they are too noisy to exclude a moderate one.
+
+**What follows.** The public samples are biased towards the present head, so a loss on them is weak evidence against a change that
+leans on the forecast. That does not rescue any candidate: in simulation, which the samples' bias does not touch, the best ones
+still reach only t = 0.1 to 1.8 on most runs, against 4.25.
 
 ## Limits
 
@@ -149,6 +186,9 @@ The other two markets are `{"rev":0}` and `{"revMix":[[0.12,1e9,0.008],[0.12,72,
 | `a3.py`, `a7.py`, `a8.py`, `b1.py` | Reversion |
 | `dp.mjs`, `dp.py` | Pool depth |
 | `k1.mjs`, `k2.mjs`, `e3.py` | Why the older sleeves do better on the samples than in simulation |
+| `sleeve.sh`, `nudge.py`, `rank.py`, `slope.py`, `momentum/` | The older drift sleeve with nudged or neutral constants, and untuned rules |
+| `lead.sh` | Gains on the samples against the simulator's, with the gap in standard errors |
+| `st.mjs`, `dv.py` | Stress in samples and simulator, depth against volatility |
 | `ft.mjs`, `ft.py`, `pr.py`, `cr.py` | Search for missed predictors, the spread, correlations between symbols |
 
 The Python scripts read files the Node ones write. Build those first:
@@ -179,6 +219,20 @@ node run.mjs 256 80000 '{}' ./v/head ./v/j_50_4.1 ./v/jphase ./v/know ./v/knowt
 
 ```bash
 node run.mjs 256 1100000 '{}' ./v/head ./v/r0 ./v/stack
+```
+
+The third round's controls, then the nudge test:
+
+```bash
+bash sleeve.sh
+```
+
+```bash
+V="./v/j_50_4.1 ./v/refo ./v/n4 $(ls -d ./v/n4_*)"; node run.mjs 32 0 '{"samples":1}' $V > na.txt; node run.mjs 160 1500000 '{"window":336}' $V > nb.txt; python3 rank.py na.txt nb.txt n4; python3 slope.py
+```
+
+```bash
+K=128 bash lead.sh ./v/j_50_4.1 ./hist/h1 ./hist/h3 ./hist/h4 ./hist/h5 ./hist/h6 ./hist/h7 ./v/refo ./v/head
 ```
 
 `t3.mjs` and `att.mjs` read a cache called `A`, built the same way: `node cache.mjs A 400 10000 '{}'`.

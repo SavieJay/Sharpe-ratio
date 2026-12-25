@@ -1,0 +1,89 @@
+diff -ruN head/drift-phases.js a_nolink/drift-phases.js
+--- head/drift-phases.js	2026-12-25 14:18:48.322733228 +0000
++++ a_nolink/drift-phases.js	2026-12-25 15:52:45.852535348 +0000
+@@ -27,8 +27,8 @@
+ 
+ // Adds one hour. The market move is taken out with its own uncertainty, Student weights tame the tails. JITOSOL is read as
+ // its move beyond k * SOL, whose shock is its own; score and information are then carried back to both drifts.
+-function addHour({ n, r, iv, mv, beta, own }, t, link, { score, info }) {
+-  const row = t * M, k = link * sqrt(iv[row + JITOSOL] / iv[row + SOL]), keep = exp(-FADING * (n - 1 - t));
++function addHour({ n, r, iv, mv, beta, own }, t, linked, { score, info }) {
++  const link = 0 * linked, row = t * M, k = link * sqrt(iv[row + JITOSOL] / iv[row + SOL]), keep = exp(-FADING * (n - 1 - t));
+   const y = r.slice(row, row + M), v = iv.slice(row, row + M), b = beta.slice(), w = new Float64Array(M).fill(1);
+   y[JITOSOL] -= k * y[SOL];
+   b[JITOSOL] -= k * b[SOL];
+diff -ruN head/index.js a_nolink/index.js
+--- head/index.js	2026-12-25 14:18:48.322775090 +0000
++++ a_nolink/index.js	2026-12-25 15:52:45.850550821 +0000
+@@ -227,45 +227,16 @@
+   return quantiseWeights(holder.curBook);
+ }
+ 
+-export function createStrategy() {
+-  const joint = createJointBook();
+-  const estimate = createForecast(joint);
+-  const execute = createExecution();
+-  const baseline = createBaselineSleeve();
+-  const chal = createChallengerState();
+-  const rawHolder = { hasEntered: false, curBook: new Array(M).fill(0) };
+-  const cNow = new Array(M).fill(0);
+-  const lp = new Array(M).fill(0);
+-  const costs = new Array(M).fill(0);
+-  const target = new Array(M).fill(0);
+-  let reference = null;
+-  let rawHead = null;
+-  let book = {};
+-
+-  return {
+-    onBar(hour) {
+-      for (let i = 0; i < M; i++) {
+-        const bar = hour.bars[SYMBOLS[i]];
+-        cNow[i] = bar.c;
+-        lp[i] = Math.log(bar.c);
+-        costs[i] = estimateCost(SYMBOLS[i], bar);
+-      }
+-      const forecast = estimate(hour, lp);
+-      const barsBefore = baseline.drift.bars;
+-      snapshotPreDrift(chal, baseline.drift);
+-      const qpTrig = baseline.step(hour, cNow, lp, costs);
+-      updateChallengerState(chal, baseline.drift, hour, cNow, lp, barsBefore);
+-
+-      if (qpTrig) {
+-        const { tUse, lateEntered } = stepChallengerQP(chal, baseline.drift, baseline.headVec, costs);
+-        reference = blendReference(chal, baseline.drift, baseline.headVec, chal.chalVec, OUTER_HEAD_W, costs, tUse, lateEntered, target);
+-        rawHead = blendReference(rawHolder, baseline.drift, baseline.headVec, chal.chalVec, RAW_HEAD_W, costs, tUse, lateEntered, target);
+-        book = forecast ? quantiseWeights(execute(forecast, reference, rawHead, costs, hour.t)) : reference;
+-      } else if (forecast && reference !== null) {
+-        book = quantiseWeights(execute(forecast, reference, rawHead, costs, hour.t));
+-      }
+-      const final = joint.decide((hour.t / HOUR_MS) % 24, costs, book);
+-      return final ? quantiseWeights(final) : { ...book };
+-    },
+-  };
++export function createStrategy(truth) {
++  const joint = createJointBook(truth), last = new Float64Array(M), oldDepth = new Float64Array(M), lp = new Array(M).fill(0), costs = new Array(M).fill(0);
++  let ready = false, carried = false;
++  return { onBar(hour) {
++    for (let i = 0; i < M; i++) { const bar = hour.bars[SYMBOLS[i]]; lp[i] = Math.log(bar.c); costs[i] = estimateCost(SYMBOLS[i], bar); }
++    const filled = SYMBOLS.some(s => hour.bars[s].filled);
++    if (ready) joint.observe(hour, lp, observeBar(hour, lp, last, oldDepth, !filled && !carried));
++    for (let i = 0; i < M; i++) { last[i] = lp[i]; oldDepth[i] = hour.bars[SYMBOLS[i]].c_depth[0]; }
++    carried = filled; ready = true;
++    const final = joint.decide((hour.t / HOUR_MS) % 24, costs, {});
++    return final ? quantiseWeights(final) : {};
++  } };
+ }
+diff -ruN head/joint-book.js a_nolink/joint-book.js
+--- head/joint-book.js	2026-12-25 14:18:48.322791360 +0000
++++ a_nolink/joint-book.js	2026-12-25 15:52:45.850643713 +0000
+@@ -12,8 +12,8 @@
+ const WARMUP = 168;
+ const WINDOW = 504; // scored hours
+ const EVERY = 12; // hours between two decisions, besides the switches of the stress regime
+-const AVERSION = 38; // risk aversion per unit of hourly variance
+-const REFERENCE = 55; // the same for the reference book, which keeps the result closer to it than an even share would
++const AVERSION = 50; // risk aversion per unit of hourly variance
++const REFERENCE = 0; // the same for the reference book, which keeps the result closer to it than an even share would
+ const HOLD = 67; // hours over which a trade has to earn its cost, growing with the cube root of the prefix
+ const WIND_DOWN = 100; // hours before the end from which trades have less and less time to pay
+ const STRESS_HOLD = 0.28;

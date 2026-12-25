@@ -9,3 +9,5 @@ __pycache__/
 *keypair*.json
 .makefun/
 .env*
+research/n[ab].txt
+research/lead_[ab].txt
