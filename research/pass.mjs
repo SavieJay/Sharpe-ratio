@@ -1,0 +1,5 @@
+// pass.mjs <tags> '[settings...]' : chance of passing the campaign's check, by drawing 256-path checks out of the recorded markets
+import { pool, judge, fmt } from './pol.mjs'; import { pairedTestOfSums } from './campaign/tools/engine.mjs'; import { rng } from './gen.mjs';
+const [tg,lj,n0]=process.argv.slice(2), P=pool(tg.split(',')), L=JSON.parse(lj), res=await P.run(L), N=+n0||4000, R=rng(77);
+L.forEach((o,i)=>{ const all=res[i].flat(); let pass=0,exp=0,both=0; const ts=[]; for(let q=0;q<N;q++){ const pick=Array.from({length:256},()=>all[Math.floor(R.u()*all.length)]); const T=pairedTestOfSums(pick.map(x=>x.s),{critical:4.25}),t=(T.delta-T.margin)/T.se,g=pick.reduce((s,x)=>s+x.g,0)/256; ts.push(t); pass+=t>=4.25; exp+=g>=.5; both+=t>=4.25&&g>=.5; } ts.sort((a,b)=>a-b);
+  console.log(JSON.stringify(o)); console.log('   ',fmt(judge(all)),`n ${all.length}`); console.log(`    a check: t between ${ts[Math.floor(.05*N)].toFixed(1)} and ${ts[Math.floor(.95*N)].toFixed(1)} nine times in ten; t >= 4.25 in ${(100*pass/N).toFixed(2)}%, exposure >= 0.5 in ${(100*exp/N).toFixed(0)}%, both ${(100*both/N).toFixed(2)}%`); }); P.close();

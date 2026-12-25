@@ -1,4 +1,4 @@
-const { abs, max, min } = Math; const M=8,JITOSOL=2,SOL=5,PAIR_SWEEPS=3; let GROSS_BONUS=0; export const setBonus=(x)=>{GROSS_BONUS=x;};
+const { abs, max, min } = Math; const M=8,JITOSOL=2,SOL=5,PAIR_SWEEPS=3; let GROSS_BONUS=0; export const setBonus=(x)=>{GROSS_BONUS=x;}; let CAP=1; export const setCap=(x)=>{CAP=x;};
 // Best weight of one symbol for 0.5 v x^2 - g x + k |x - held| + price |x|: the better of a long and a short position.
 function leg(g, v, k, held, price) {
   const side = (h) => held + (h > k ? h - k : h < -k ? h + k : 0) / v;
@@ -32,12 +32,12 @@ function bookAt(price, { mu, v, k, held, beta, factor, cross }) {
 // The book with the gross bonus, or with the lowest price on gross that keeps it within one.
 export function bestBook(problem) {
   const w = bookAt(-GROSS_BONUS, problem);
-  if (grossOf(w) <= 1) return w;
+  if (grossOf(w) <= CAP) return w;
   let low = -GROSS_BONUS, high = 1e-4;
-  while (grossOf(bookAt(high, problem)) > 1) { low = high; high *= 2; }
+  while (grossOf(bookAt(high, problem)) > CAP) { low = high; high *= 2; }
   for (let round = 0; round < 9; round++) {
     const price = 0.5 * (low + high);
-    if (grossOf(bookAt(price, problem)) > 1) low = price;
+    if (grossOf(bookAt(price, problem)) > CAP) low = price;
     else high = price;
   }
   return bookAt(high, problem);

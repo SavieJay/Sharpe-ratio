@@ -127,11 +127,53 @@ tuned (`v/m_*`) show no gap, but they are too noisy to exclude a moderate one.
 leans on the forecast. That does not rescue any candidate: in simulation, which the samples' bias does not touch, the best ones
 still reach only t = 0.1 to 1.8 on most runs, against 4.25.
 
+## Fourth round: trading costs, the exposure floor and an automatic search
+
+The search went on along lines not tried before. It found a better trading rule, but nothing near passing.
+
+**Where the Sharpe ratio goes.** On 160 simulated paths the forecast alone reaches 5.08 after costs. Trading it freely at no cost
+would give 6.53 (`cost.mjs`). That gap is larger than what knowing the hidden settings adds, so this round looked at trading.
+
+- **The head's trading rule is close to ideal.** For one symbol alone, dynamic programming gives the best possible rule under
+  costs (`dp1.py`). The head's rule reaches 0.80 to 0.91 of the free-trading value where drifts are of usual strength or more,
+  against 0.81 to 0.91 for the best rule (for CBBTC and JITOSOL 0.66 to 0.81 against 0.73 to 0.83). It falls behind mainly where
+  drifts are weak and pay little.
+- **The exposure floor is expensive.** Without the bonus that keeps exposure above 0.50, the forecast alone gains 0.48 and 0.61
+  in two sets of 400 paths, at an exposure near 0.31. With it, 0.29 and 0.43.
+
+**An automatic search** (`cma.mjs`) tuned 17 settings of the trading rule for the campaign's own test score, on recorded decisions
+replayed in milliseconds (`pol.mjs`). Results on paths the search did not use:
+
+| Rule | Fresh set 1 | Fresh set 2 | Fresh set 3, other reversion | All 1,200 paths | Public samples |
+|---|---|---|---|---|---|
+| `r25` | 0.31, t 1.60 | 0.30, t 0.62 | 0.20, t −1.08 | 0.27, t 0.39 | −0.09 |
+| Searched, 800 paths | 0.40, t 2.41 | 0.32, t 0.79 | 0.21, t −0.70 | 0.31, t 0.84 | −0.28 |
+| Searched longer, 1,200 paths | 0.40, t 2.42 | 0.36, t 1.34 | 0.22, t −0.57 | 0.32, t 1.08 | −0.23 |
+
+Each cell is the gain and t@256. Drawing 256-path checks out of the 1,200 paths (`pass.mjs`), the best rule passes about 1 in
+1,000; on the first set alone it would have looked like 1 in 20. Letting it leave the head only where the forecast is confident
+(`CONF=1`) changes little: t = 0.46 against 0.38 on sets 2 and 3.
+
+**Other ideas, all closed:**
+
+- **Shape of the drifts** (`sh.py`). A bell curve across a path's symbols fits the samples better than equal-sized drifts of random
+  sign (log likelihood −11.6), a uniform spread (−2.6) or drifts in half of the symbols (−10.3). Fatter tails gain 0.9, which is
+  noise.
+- **What a bar says about its own hour** (`br.mjs`, `br.py`). If its noise grew with the hour's shock, wild hours could be
+  discounted exactly. It does not, up to shocks of two standard deviations; beyond that only jumps show.
+- **A forecast for a wider range of markets** (`wide`). In markets with much stronger drifts, much weaker ones, long regimes and
+  no regimes it is never better than `r25` by more than 0.01. `r25` itself reaches t = 2.8 at most, with drifts about twice as
+  strong.
+
+The desk's hidden settings were not estimated from its published grades to tune a change: its rules forbid recovering them.
+
 ## Limits
 
 - `gen.mjs` is a guess at the process, built from the campaign's DESIGN.md and measurements on the public samples. Its drift
   model has the same form as the head's, so it cannot show gains from structure that neither of them has.
 - Many settings were tried on the same 32 samples. Treat small differences there as noise.
+- The fourth round's rules were scored by replaying recorded decisions, which reproduces the head to within 0.005. They were not
+  written as strategy code.
 - Nothing here was run through the campaign's code gate or its real check.
 
 ## Running it
@@ -187,6 +229,9 @@ The other two markets are `{"rev":0}` and `{"revMix":[[0.12,1e9,0.008],[0.12,72,
 | `dp.mjs`, `dp.py` | Pool depth |
 | `k1.mjs`, `k2.mjs`, `e3.py` | Why the older sleeves do better on the samples than in simulation |
 | `sleeve.sh`, `nudge.py`, `rank.py`, `slope.py`, `momentum/` | The older drift sleeve with nudged or neutral constants, and untuned rules |
+| `cost.mjs`, `dp1.py` | Sharpe ratio lost to costs, and the ideal trading rule for one symbol |
+| `pol.mjs`, `cma.mjs`, `pass.mjs` | Flexible trading rule on recorded decisions, the search over its settings, and the chance of passing a check |
+| `sh.py`, `br.mjs`, `br.py` | Shape of the drifts, and what a bar says about its own hour |
 | `lead.sh` | Gains on the samples against the simulator's, with the gap in standard errors |
 | `st.mjs`, `dv.py` | Stress in samples and simulator, depth against volatility |
 | `ft.mjs`, `ft.py`, `pr.py`, `cr.py` | Search for missed predictors, the spread, correlations between symbols |
@@ -234,6 +279,26 @@ V="./v/j_50_4.1 ./v/refo ./v/n4 $(ls -d ./v/n4_*)"; node run.mjs 32 0 '{"samples
 ```bash
 K=128 bash lead.sh ./v/j_50_4.1 ./hist/h1 ./hist/h3 ./hist/h4 ./hist/h5 ./hist/h6 ./hist/h7 ./v/refo ./v/head
 ```
+
+The fourth round, from recorded decisions to the chance of passing (the search takes seven minutes):
+
+```bash
+for x in "B 130000" "C 140000" "D 210000" "G 310000" "H 410000"; do set -- $x; node cache.mjs $1 400 $2 '{}'; done; node cache.mjs I 400 510000 '{"revMix":[[0.12,1e9,0.008],[0.12,72,0.012]]}'
+```
+
+```bash
+node cma.mjs B,C,D G 420 2 .512
+```
+
+```bash
+node pass.mjs G,H,I "[{\"A\":55,\"R\":25,\"nu\":0.000046},$(cat cma_2_0.512.json)]"
+```
+
+```bash
+node cost.mjs 160 2000000 '{}' ./v/head ./v/j_50_4.1 ./v/knowt ./v/j_free && python3 dp1.py && python3 sh.py
+```
+
+The search stops on time, not on rounds, so its result varies a little between machines.
 
 `t3.mjs` and `att.mjs` read a cache called `A`, built the same way: `node cache.mjs A 400 10000 '{}'`.
 
