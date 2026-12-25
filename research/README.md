@@ -55,6 +55,41 @@ on 256 paths. One run of 128 paths scaled to t = 5.33; the same market on 256 pa
 
 Knowing every drift exactly would be worth about +2.6 (`oracle`), but that is not something prices reveal in time.
 
+## Second round: how much room is left
+
+A second search on the same day looked for anything the head misses, then measured the ceiling. It found no candidate either.
+
+**The ceiling, on 256 simulated paths.** Each row replaces something the head has to estimate with the truth, which no real
+strategy could do. The drifts themselves stay unknown.
+
+| Strategy | Sharpe | Gain | t@256 | Exposure |
+|---|---|---|---|---|
+| Head | 4.55 | | | 0.583 |
+| Forecast only, no older sleeves (`j_50_4.1`) | 4.90 | +0.35 | 1.14 | 0.478 |
+| and regimes known (`jphase`) | 5.19 | +0.63 | 3.05 | 0.498 |
+| and variances and betas known (`know`) | 5.26 | +0.71 | 3.86 | 0.500 |
+| and each path's drift strength known (`knowt`) | 5.53 | +0.98 | 4.83 | 0.459 |
+
+Only the last passes t = 4.25, and it falls short of the exposure floor. In a world like this simulator's there is no room for a
+change that passes by estimating better.
+
+**The best ideas together** (`stack`: forecast-led sizing, sharper regime labels, no fading) gain +0.27 at t = 0.41 on 256 fresh
+paths, and −0.41 ± 0.23 on the public samples.
+
+**Search for missed predictors.** About 45 regressions on the samples, with simulated paths as the control: past returns over 3 to
+336 hours, ranks, peers, jumps, the market's own past, the hour of the day, the time after stress and the JITOSOL-SOL spread.
+None shows a pattern of a size worth trading. The largest gaps are 2 to 3 standard errors, as expected from that many tries.
+
+**Settings not tried before.** Deciding every 4 or 24 hours, the weight of long-run variance, fading and the outlook of a phase
+(`ev4`, `ev24`, `lr4`, `lr1`, `fade0`, `last1`) each move the Sharpe ratio by less than 0.04.
+
+**The spread.** The samples fit the head's assumption that 10% of paths revert best.
+
+**One thing stays unexplained.** On the samples the older sleeves alone match the head (+0.09) and the forecast alone trails it
+(−0.95), where the simulator expects about −0.45 and +0.25. That is 2 to 4 standard deviations, and it does not hang on a few
+lucky paths. Earlier contributors tuned those sleeves on these same samples, which would produce such a gap, but so would
+structure that the simulator lacks. Anyone going on from here should start with this.
+
 ## Limits
 
 - `gen.mjs` is a guess at the process, built from the campaign's DESIGN.md and measurements on the public samples. Its drift
@@ -113,6 +148,8 @@ The other two markets are `{"rev":0}` and `{"revMix":[[0.12,1e9,0.008],[0.12,72,
 | `g1.mjs`, `g2.mjs`, `w1.mjs`, `x1.mjs`, `x2.py`, `x3.py` | Regime reading and bar widths |
 | `a3.py`, `a7.py`, `a8.py`, `b1.py` | Reversion |
 | `dp.mjs`, `dp.py` | Pool depth |
+| `k1.mjs`, `k2.mjs`, `e3.py` | Why the older sleeves do better on the samples than in simulation |
+| `ft.mjs`, `ft.py`, `pr.py`, `cr.py` | Search for missed predictors, the spread, correlations between symbols |
 
 The Python scripts read files the Node ones write. Build those first:
 
@@ -126,6 +163,22 @@ node dumps.mjs '{"rev":0}' fs0.json && node dumps.mjs '{"rev":1,"revG":[0.4,1]}'
 
 ```bash
 node cache.mjs B 400 130000 '{}' && node cache.mjs C 400 140000 '{}' && node cache.mjs samples && node cache.mjs warp
+```
+
+The second round's scripts also need:
+
+```bash
+node ft.mjs ft_smp.json 32 0 samples && node ft.mjs ft_sim.json 256 950000 '{}' && node cache.mjs E 320 900000 '{"noDrift":0.03,"taus":[[2,0.32],[5.8,0.5],[8,0.15]]}'
+```
+
+The ceiling and the combined candidate:
+
+```bash
+node run.mjs 256 80000 '{}' ./v/head ./v/j_50_4.1 ./v/jphase ./v/know ./v/knowt
+```
+
+```bash
+node run.mjs 256 1100000 '{}' ./v/head ./v/r0 ./v/stack
 ```
 
 `t3.mjs` and `att.mjs` read a cache called `A`, built the same way: `node cache.mjs A 400 10000 '{}'`.

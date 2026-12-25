@@ -1,0 +1,9 @@
+import { readFileSync } from 'node:fs'; import { book, BASE } from './tune.mjs';
+const V={head:{},refonly:{A:.001,R:93},r0:{A:50,R:0,nu:4.6e-5},r25:{A:55,R:25,nu:4.6e-5}}; const L=336;
+const st=(tag)=>[0,1,2,3].flatMap(j=>JSON.parse(readFileSync(`cache_${tag}_${j}.json`)).map((x,q)=>({id:j+4*q,m:Object.fromEntries(Object.entries(V).map(([n,o])=>{const r=book(x,{scale:1,...BASE,...o}).r.slice(0,L);return [n,[r.reduce((a,b)=>a+b,0),r.reduce((a,b)=>a+b*b,0),r.length]];}))})));
+const SR=(P,n)=>{let a=0,b=0,c=0;for(const p of P){a+=p.m[n][0];b+=p.m[n][1];c+=p.m[n][2];}return a/c/Math.sqrt(b/c-(a/c)**2)*Math.sqrt(8760);};
+const S=st('samples'), real={ref:SR(S,'refonly')-SR(S,'head'),r0:SR(S,'r0')-SR(S,'head'),r25:SR(S,'r25')-SR(S,'head'),head:SR(S,'head')};
+console.log('samples',Object.entries(real).map(([k,v])=>k+' '+v.toFixed(2)).join('  ')); const byGain=[...S].sort((a,b)=>b.m.head[0]-a.m.head[0]);
+for(const d of [1,2,4,6]){ const P=byGain.slice(d); console.log(`  without the ${d} best paths: ref ${(SR(P,'refonly')-SR(P,'head')).toFixed(2)} r0 ${(SR(P,'r0')-SR(P,'head')).toFixed(2)} r25 ${(SR(P,'r25')-SR(P,'head')).toFixed(2)} head ${SR(P,'head').toFixed(2)}`); }
+let s=7; const rnd=()=>(s=(s*1103515245+12345)%2147483648)/2147483648;
+for(const tag of ['B','C','E']){ const P=st(tag), N=4000; const D={ref:[],r0:[],r25:[],head:[]}; for(let b=0;b<N;b++){ const Q=Array.from({length:32},()=>P[Math.floor(rnd()*P.length)]),h=SR(Q,'head'); D.ref.push(SR(Q,'refonly')-h);D.r0.push(SR(Q,'r0')-h);D.r25.push(SR(Q,'r25')-h);D.head.push(h);} console.log('sim',tag,Object.keys(D).map(k=>{const a=D[k],m=a.reduce((x,y)=>x+y)/N,sd=Math.sqrt(a.reduce((x,y)=>x+(y-m)**2,0)/N);return `${k} ${m.toFixed(2)}±${sd.toFixed(2)} samples at ${((real[k]-m)/sd).toFixed(1)} sd (${(a.filter(z=>k==='ref'||k==='head'?z>=real[k]:z<=real[k]).length/N).toFixed(4)})`;}).join(' | ')); }

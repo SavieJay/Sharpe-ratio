@@ -1,0 +1,14 @@
+diff -ruN head/joint-book.js refo/joint-book.js
+--- head/joint-book.js	2026-12-25 14:18:48.322791360 +0000
++++ refo/joint-book.js	2026-12-25 15:27:30.539426732 +0000
+@@ -12,8 +12,8 @@
+ const WARMUP = 168;
+ const WINDOW = 504; // scored hours
+ const EVERY = 12; // hours between two decisions, besides the switches of the stress regime
+-const AVERSION = 38; // risk aversion per unit of hourly variance
+-const REFERENCE = 55; // the same for the reference book, which keeps the result closer to it than an even share would
++const AVERSION = 0.001; // risk aversion per unit of hourly variance
++const REFERENCE = 93; // the same for the reference book, which keeps the result closer to it than an even share would
+ const HOLD = 67; // hours over which a trade has to earn its cost, growing with the cube root of the prefix
+ const WIND_DOWN = 100; // hours before the end from which trades have less and less time to pay
+ const STRESS_HOLD = 0.28;

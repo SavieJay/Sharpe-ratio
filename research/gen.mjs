@@ -26,11 +26,11 @@ export function makePath(seed, window=504, pr={}) {
   const dlog=DEP.map(d=>Math.log(d)+.35*R.n()), dn=new Float64Array(M);
   const bars={}; SY.forEach(s=>bars[s]=new Array(T)); const unit=10**SC;
   const start=Date.parse('2031-01-06T00:00:00Z'); const prevClose=lp.map(x=>Math.round(Math.exp(x)*unit)); const prevDep=new Array(M).fill(null);
-  const truth={revOn,rphi,rG,pairOn,mu,reg,tau,own,beta,mk,drift:[],xs:[]};
+  const truth={revOn,rphi,rG,pairOn,mu,reg,tau,own,beta,mk,drift:[],xs:[],stressMult,trendVar:q.trendVar,lvl:[],vm:[],his:[],hmNext:[],hiNext:[]};
   for(let t=0;t<T;t++){
     const h=t%24, lvl=Math.exp(2*(pc*Math.cos(Math.PI*h/12)+ps*Math.sin(Math.PI*h/12)))*(reg[t]===2?stressMult**2:reg[t]===1?q.trendVar:1/q.trendVar);
     const vm=mk*mk*hm*lvl, sm=Math.sqrt(vm), str=reg[t]===2?.2:reg[t]===1?q.strong:q.weak;
-    const zf=R.n(); const e=new Float64Array(M), zz=new Float64Array(M); for(let i=0;i<M;i++)zz[i]=R.t8(); 
+    truth.lvl.push(lvl);truth.vm.push(vm);truth.his.push(Float64Array.from(hi)); const zf=R.n(); const e=new Float64Array(M), zz=new Float64Array(M); for(let i=0;i<M;i++)zz[i]=R.t8(); 
     { const g=Math.sqrt(link), a=R.t8(); for(const i of [2,5]) zz[i]=g*a+Math.sqrt(1-link)*zz[i]; }
     let jm=0; if(R.u()<q.jump*(reg[t]===2?3:1)) jm=(R.u()<.5?-1:1)*sm*(3+3*R.u()); const js=Math.floor(R.u()*12);
     const dr=new Float64Array(M);
@@ -54,6 +54,7 @@ export function makePath(seed, window=504, pr={}) {
       const own_i=e[i]+dr[i]+0; cum[i]+=own_i; xs[i]=q.revMix?mMem*xs[i]+e[i]-mK*xs[i]:rphi*xs[i]+rG*e[i]; lp[i]=c[i]; prevDep[i]=depNew[i]; }
     truth.xs.push(Float64Array.from(xs)); spread+=clos[2]-clos[5];
     hm=1-.105-.855+hm*(.855+.105*zf*zf); for(let i=0;i<M;i++)hi[i]=1-.07*1.27-.877+hi[i]*(.877+.07*Math.min(14,zz[i]*zz[i]));
+    truth.hmNext.push(hm); truth.hiNext.push(Float64Array.from(hi));
   }
   return { market:{symbols:SY,venues:SY.map(s=>VEN[s]||'raydium-amm-v4'),scales:SY.map(()=>SC),hops:SY.map(s=>USDCQ.has(s)?[s]:[s,'SOL']),warmup:168,window,hours:T,warmupFrom:start,from:start+168*36e5,to:start+T*36e5,times:Array.from({length:T},(_,k)=>start+(k+1)*36e5),bars}, truth };
 }

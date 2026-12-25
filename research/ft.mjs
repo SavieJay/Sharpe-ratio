@@ -1,0 +1,6 @@
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads'; import { writeFileSync } from 'node:fs';
+import { hourAt, collectDecisions } from './campaign/tools/engine.mjs'; import { readSamples } from './campaign/tools/backtest.mjs'; import { makePath } from './gen.mjs'; import { createStrategy } from './v/rec/index.js'; import { SYMBOLS } from './v/head/universe.js';
+if(isMainThread){ const [out,N,s0,pj]=process.argv.slice(2); const A=(await Promise.all([0,1,2,3].map(j=>new Promise(ok=>new Worker(new URL(import.meta.url),{workerData:{j,N:+N,s0:+s0,pj}}).once('message',ok))))).flat().sort((a,b)=>a.id-b.id); writeFileSync(out,JSON.stringify(A)); }
+else { const {j,N,s0,pj}=workerData, SM=pj==='samples'?readSamples('./campaign/data/samples'):null, o=[]; const R=x=>+x.toPrecision(6);
+ for(let i=j;i<N;i+=4){ const g=SM?null:makePath(s0+i,336,JSON.parse(pj||'{}')), m=SM?SM[i]:g.market, log=[]; collectDecisions(()=>createStrategy(log),m); const c=[],op=[]; for(let k=0;k<m.hours;k++){ const h=hourAt(m,k); c.push(SYMBOLS.map(s=>+Math.log(h.bars[s].c).toFixed(8))); op.push(SYMBOLS.map(s=>+Math.log(h.bars[s].o).toFixed(8))); }
+  o.push({id:i,c,o:op,log:log.map(d=>({e:d.e,n:d.n,s:d.s,mu:d.mu.map(R),im:d.im.map(R),v:d.v.map(R),b:d.b.map(R),m:R(d.m)}))}); } parentPort.postMessage(o); }
