@@ -4,6 +4,7 @@ research/v/
 research/hist/
 research/blocks.mjs
 research/*.json
+!research/rules5.json
 __pycache__/
 # never commit keys
 *keypair*.json
@@ -11,3 +12,5 @@ __pycache__/
 .env*
 research/n[ab].txt
 research/lead_[ab].txt
+research/sm_*.txt
+research/nd_*.txt

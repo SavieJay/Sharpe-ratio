@@ -1,0 +1,5 @@
+// Per-path influence on the Sharpe ratio, for strategies on the samples: node cv.mjs out dirs...
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads'; import { writeFileSync } from 'node:fs';
+import { collectDecisions, booksOf, simulate } from './campaign/tools/engine.mjs'; import { readSamples } from './campaign/tools/backtest.mjs';
+if (isMainThread) { const [out, ...dirs] = process.argv.slice(2); const R = await Promise.all([0, 1, 2, 3].map(j => new Promise(ok => new Worker(new URL(import.meta.url), { workerData: { j, dirs } }).once('message', ok)))); const all = R.flat().sort((a, b) => a.p - b.p); writeFileSync(out, JSON.stringify({ dirs, r: all.map(x => x.r) })); }
+else { const { j, dirs } = workerData, S = readSamples('./campaign/data/samples'), F = []; for (const d of dirs) F.push((await import(d + '/index.js')).createStrategy); const o = []; for (let p = j; p < 32; p += 4) o.push({ p, r: F.map(f => { const m = S[p], a = simulate(m, booksOf(m, collectDecisions(() => f(), m))).returns; return [a.length, a.reduce((x, y) => x + y, 0), a.reduce((x, y) => x + y * y, 0)]; }) }); parentPort.postMessage(o); }

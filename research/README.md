@@ -1,6 +1,7 @@
 # Research notes: looking for a change that raises the Sharpe ratio
 
-Made against the campaign's head `aafda5b4c6c7b2895965ceee9ff869ad481bce4e`, 25 December 2026.
+Made against the campaign's head `aafda5b4c6c7b2895965ceee9ff869ad481bce4e`, 25 and 26 December 2026. Five rounds so far. The fifth
+found the first real pattern the head misses and the best candidate, `fin`, which would still pass a check 10% of the time at most.
 
 ## What a change has to do
 
@@ -10,7 +11,7 @@ at doubled costs. With the head at 4.3 to 5.3 and the standard errors below, tha
 
 ## Result
 
-No candidate comes close. `t@256` is the campaign's own test, scaled to 256 paths; gains are against the head on the same
+This is the first round; the best candidate since is in the fifth. No candidate here comes close. `t@256` is the campaign's own test, scaled to 256 paths; gains are against the head on the same
 paths. The simulated paths come from the stand-in generator here, **not** from the campaign's.
 
 | Candidate | Paths | Gain | t@256 | Exposure | Gain at 2x costs |
@@ -43,9 +44,9 @@ on 256 paths. One run of 128 paths scaled to t = 5.33; the same market on 256 pa
    samples show about 0.33. Sharper labels fit the drifts better (log likelihood 66.1 → 68.3) but change the Sharpe ratio by
    −0.02 ± 0.03 (`em`). The reading stays right for only 65 to 69% of hours, because clustered variance absorbs most of a new
    level and a path switches only a few times. Knowing the regime exactly is worth +0.28 (`jphase`).
-6. **Reversion is there, and too weak to trade.** The samples favour slow reversion on some paths (0.4 to 0.8% of the gap an
-   hour). On top of `r25`, a reader for it (`pull`) changes the gain by −0.16 where there is none and by −0.11 and −0.02 in two
-   markets that have it.
+6. **Reversion is there.** The samples favour slow reversion on some paths (0.4 to 0.8% of the gap an hour). This round called it
+   too weak to trade, **which was wrong**: the reader tried here (`pull`) assumed that prices return to their own past level. The
+   fifth round corrects that.
 7. **The drifts are modelled well.** Persistence, scaling with volatility, correlation between symbols, a market-wide drift and
    strength by regime were all tested by likelihood. None improves the log likelihood on the head's form by more than about 0.5,
    apart from the sharper labels above. Letting single symbols differ in strength gains at most 1.7 (WETH weaker), which is
@@ -124,7 +125,8 @@ errors, so chance could produce it, as could choices of form that were also made
 tuned (`v/m_*`) show no gap, but they are too noisy to exclude a moderate one.
 
 **What follows.** The public samples are biased towards the present head, so a loss on them is weak evidence against a change that
-leans on the forecast. That does not rescue any candidate: in simulation, which the samples' bias does not touch, the best ones
+leans on the forecast (the fifth round tests this for its own candidate, and tuning does not explain that loss). That does not
+rescue any candidate: in simulation, which the samples' bias does not touch, the best ones
 still reach only t = 0.1 to 1.8 on most runs, against 4.25.
 
 ## Fourth round: trading costs, the exposure floor and an automatic search
@@ -167,14 +169,87 @@ Each cell is the gain and t@256. Drawing 256-path checks out of the 1,200 paths 
 
 The desk's hidden settings were not estimated from its published grades to tune a change: its rules forbid recovering them.
 
+## Fifth round: prices that come back to a moving fair value
+
+This round found something the head does not know, and the best candidate so far. It is still not good enough.
+
+**The pattern.** On about 30% of the public paths, prices are pulled back at roughly 0.65% of the distance an hour. They
+return not to an old price but to a fair value that carries the slow drift along and forgets old shocks with a half-life
+of about 300 hours.
+
+- **Evidence** (`rv2.py`, `rv3.py`). The log likelihood rises by 6.8 to 10.3, depending on the form of the test. Eight
+  simulated sets without any reversion reach 4.4 at most. Returning to the price's own past level explains only a third
+  to a half as much.
+- **It looks like one steady effect** (`rv5.py`, `rv7.py`). Most of the evidence comes from the scored hours. The pull
+  is proportional to the distance, the same in every regime and symbol, and constant along a path.
+- **It hides part of the drifts** (`rv6.py`). With the pull in the model, strong drifts look more common than the head
+  assumes.
+
+**The candidate** (`fin`) adds a reader for the pull (`fair-value.js`) to the head's forecast and a simplified version
+of a newly searched trading rule. It passes the campaign's code gate and needs 50 of the 600 seconds a check allows.
+Results of the real code, on paths no setting was chosen on:
+
+| Simulated market | Paths | Gain | t@256 | Gain at 2x costs | Chance of passing a check |
+|---|---|---|---|---|---|
+| 30% of paths revert to a moving fair value | 1,056 | +0.51 ± 0.04 | 3.21 | +0.22 | 10% |
+| The same with stronger drifts, refitted to the samples | 928 | +0.56 ± 0.04 | 2.40 | +0.25 | 4% |
+| The generator's default: 20% revert to their own past level | 768 | +0.48 ± 0.05 | 2.63 | +0.20 | 5% |
+| No reversion | 768 | +0.23 ± 0.04 | 0.10 | −0.02 | 0% |
+| 32 public samples | 32 | **−0.31 ± 0.18** | | −0.64 | |
+
+The chance comes from drawing 256-path checks out of those paths (`draw.mjs`) and applying every condition, exposure and
+doubled costs included. In the three reverting markets, single sets of 256 paths or fewer ran from t = −0.4 to 4.5, so
+one good run says little: the third market showed a 28% chance on its first 256 paths and 5% on 768.
+
+**Why it is not enough.** Knowing each path's pull and fair value exactly would be worth +0.91 on top of `r25`. A path
+is too short to tell in time whether it is one of the 30%. Keeping exposure above the 0.50 floor then costs another 0.04
+to 0.06.
+
+**The samples disagree, and tuning does not explain it.** The third round blamed such gaps on the older sleeves being
+tuned to these 32 paths. Here all 85 of their constants were nudged at random, in the same way in the head and in `fin`
+(`nudge2.py`):
+
+| | Head as published | Nudged heads | `fin` − head, published | `fin` − head, nudged |
+|---|---|---|---|---|
+| Public samples | 6.70, beats 92% of nudged | 6.55 | −0.31 | −0.25 (−0.38 to −0.05) |
+| Simulated | 6.84, beats 62% of nudged | 6.76 | +0.40 | +0.45 (+0.28 to +0.66) |
+
+Nudging takes away only about 0.06 of the loss. The simulator and the samples differ by about four standard errors for
+this candidate, so **the simulated gains above are probably too high**. On the next 12 hours of own moves (`oos.mjs`)
+the new forecast is not measurably better than the old one: +0.5 ± 0.5 on the samples, 0.0 ± 0.3 in simulation.
+
+**Trading rules tried on the new forecast** (`cmf.mjs`, settings in `rules5.json`), all on 400 unseen paths a market, by
+replaying recorded decisions. `bl` is the code for the last row, with its starting settings:
+
+| Rule | Reverting | Refitted | None | Exposure floor |
+|---|---|---|---|---|
+| `r25`'s rule | 0.36, t 1.67 | 0.45, t 0.80 | 0.21, t −0.44 | kept |
+| Searched without a floor per market | 0.54, t 3.33 | 0.69, t 3.68 | 0.31, t 0.99 | missed in three of four markets |
+| Searched with the floor in every market | 0.50, t 2.86 | 0.65, t 3.28 | 0.25, t 0.24 | kept |
+| The same, holding 26% of the head's own book | 0.45, t 2.51 | 0.62, t 3.08 | 0.25, t 0.29 | kept |
+
+**Closed ideas:**
+
+- **Hour-level structure** (`f1.py`, `lag.py`, `lag2.py`). Carried hours do not cluster. Bar shape, wicks, the first
+  five minutes and one-hour lags predict nothing.
+- **Links between symbols** (`coint.py`). Over all pairs, lagged links are what chance gives, and no pair comes back
+  together.
+- **The market's own reversal** (`mk1.py`, `mk2.py`). A daily one shows (−0.049 ± 0.018) but not as a lasting pull.
+- **The JITOSOL-SOL gap** (`sp.py`) closes through JITOSOL only, and does not pay even when known exactly.
+- **Other drift models** (`d3.py`). 36 alternatives gain 0.6 in log likelihood at most.
+- **17 further signals beside the pull** (`rv8.py`): own, peer and market memory, jumps, wild hours, stress. One stands
+  out, a slight reversal after 5 to 9 hours (+4.8 against 1.0 at most in five simulated sets). With 17 signals tried on
+  the same paths it is a lead, not a finding, and at 0.7% of an hour's deviation it is too small to trade.
+
 ## Limits
 
 - `gen.mjs` is a guess at the process, built from the campaign's DESIGN.md and measurements on the public samples. Its drift
   model has the same form as the head's, so it cannot show gains from structure that neither of them has.
+- The fifth round's reverting markets were built from a pattern fitted to the 32 samples. If that fit is chance, so are the gains.
 - Many settings were tried on the same 32 samples. Treat small differences there as noise.
 - The fourth round's rules were scored by replaying recorded decisions, which reproduces the head to within 0.005. They were not
   written as strategy code.
-- Nothing here was run through the campaign's code gate or its real check.
+- Only `fin` was run through the campaign's code gate, which it passes. Nothing here was sent to its real check.
 
 ## Running it
 
@@ -232,6 +307,11 @@ The other two markets are `{"rev":0}` and `{"revMix":[[0.12,1e9,0.008],[0.12,72,
 | `cost.mjs`, `dp1.py` | Sharpe ratio lost to costs, and the ideal trading rule for one symbol |
 | `pol.mjs`, `cma.mjs`, `pass.mjs` | Flexible trading rule on recorded decisions, the search over its settings, and the chance of passing a check |
 | `sh.py`, `br.mjs`, `br.py` | Shape of the drifts, and what a bar says about its own hour |
+| `rv1.py` to `rv8.py`, `rv3b.py` | Likelihood of the pull: form, sharing with the drifts, timing, other signals beside it. `rv1.py` holds the shared code; its own printed result is superseded by `rv2.py` |
+| `f1.py`, `load.py`, `lag.py`, `lag2.py`, `coint.py`, `mk1.py`, `mk2.py`, `sp.py`, `d3.py` | The fifth round's closed ideas |
+| `cachev.mjs`, `cmf.mjs`, `rules5.json` | Record a new forecast's decisions against the head's returns, search the rule with a floor per market, and the settings found |
+| `draw.mjs`, `gate.mjs`, `spd.mjs` | Chance of passing from the real code's runs, the campaign's code gate, and the running time |
+| `nudge2.py`, `nd.py`, `cv.mjs`, `oos.mjs`, `oos.py` | The same nudges in head and candidate, per-path sums on the samples, and the forecast's score on the next 12 hours |
 | `lead.sh` | Gains on the samples against the simulator's, with the gap in standard errors |
 | `st.mjs`, `dv.py` | Stress in samples and simulator, depth against volatility |
 | `ft.mjs`, `ft.py`, `pr.py`, `cr.py` | Search for missed predictors, the spread, correlations between symbols |
@@ -298,7 +378,45 @@ node pass.mjs G,H,I "[{\"A\":55,\"R\":25,\"nu\":0.000046},$(cat cma_2_0.512.json
 node cost.mjs 160 2000000 '{}' ./v/head ./v/j_50_4.1 ./v/knowt ./v/j_free && python3 dp1.py && python3 sh.py
 ```
 
-The search stops on time, not on rounds, so its result varies a little between machines.
+The searches stop on time, not on rounds, so their results vary a little between machines.
+
+The fifth round's likelihood tests:
+
+```bash
+node dumpw.mjs fw0.json 256 3000000 '{}' && node dumpw.mjs fw0n.json 256 3100000 '{"rev":0}' && node dumpw.mjs fr1.json 96 6100000 '{"revMix":[[1,1e9,0.008]]}' && node dumpw.mjs fr2.json 96 6200000 '{"revMix":[[1,72,0.012]]}'
+```
+
+```bash
+for f in rv2 rv3 rv3b rv4 rv5 rv6 rv7 rv8 lag lag2 coint mk1 mk2 sp f1 d3; do python3 $f.py; done
+```
+
+The candidate in the first market, and its chance of passing:
+
+```bash
+SUMS=sm_one.txt node run.mjs 256 10200000 '{"revMix":[[0.3,300,0.0065]]}' ./v/head ./v/fin && node draw.mjs sm_one.txt
+```
+
+The refitted market is `{"revMix":[[0.32,300,0.0065]],"noDrift":0.05,"taus":[[2,0.22],[4.2,0.15],[5.8,0.25],[8,0.34],[11,0.04]]}`, the one without reversion `{"rev":0}`.
+
+The same nudges in both strategies:
+
+```bash
+python3 nudge2.py 24 v/fin .3; V=$(for i in $(seq -w 0 23); do echo ./v/nh_$i ./v/nc_$i; done); node run.mjs 32 0 '{"samples":1}' ./v/head ./v/fin $V > nd_smp.txt; python3 nd.py nd_smp.txt
+```
+
+The forecast on the next 12 hours:
+
+```bash
+node oos.mjs oos_smp.json 32 0 samples && node oos.mjs oos_sim.json 192 9700000 '{"window":336,"revMix":[[0.32,300,0.0065]],"noDrift":0.05,"taus":[[2,0.22],[4.2,0.15],[5.8,0.25],[8,0.34],[11,0.04]]}' && python3 oos.py
+```
+
+The search, from recorded decisions (nine minutes; `LAM=1` adds the share for the head's own book):
+
+```bash
+export REC=./v/recv/index.js; R='{"revMix":[[0.3,300,0.0065]]}'; node cachev.mjs VA 400 8000000 "$R" && node cachev.mjs VI 400 8500000 '{"rev":0}' && node cachev.mjs VG 400 8300000 "$R" && node cmf.mjs VA,VI VG 540 21 .513
+```
+
+The published search also used the refitted market and `{"revMix":[[0.2,150,0.0045]]}`.
 
 `t3.mjs` and `att.mjs` read a cache called `A`, built the same way: `node cache.mjs A 400 10000 '{}'`.
 

@@ -1,0 +1,2 @@
+import { collectDecisions } from './campaign/tools/engine.mjs'; import { makePath } from './gen.mjs';
+for (const d of process.argv.slice(2)) { const { createStrategy } = await import(d + '/index.js'); const P = [1, 2, 3, 4].map(i => makePath(9100000 + i, 504, {}).market); collectDecisions(() => createStrategy(), P[0]); const t = performance.now(); for (const m of P) collectDecisions(() => createStrategy(), m); const x = (performance.now() - t) / 4; console.log(d, x.toFixed(0), 'ms a path;', (x * 256 / 1000).toFixed(0), 's a check of 600 s allowed'); }

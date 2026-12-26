@@ -1,0 +1,2 @@
+// The campaign's own code gate: node gate.mjs <head clone> <folder with strategy/> <empty scratch folder> <submitted files...>
+import { runGate } from './campaign/tools/gate/gate.mjs'; const [head, files, scratch, ...sub] = process.argv.slice(2); const r = await runGate({ headDir: head, filesDir: files, submitted: sub, scratch, lint: 'submitted' }); console.log(JSON.stringify(r, null, 1).slice(0, 1800));

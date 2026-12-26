@@ -26,7 +26,7 @@ export function makePath(seed, window=504, pr={}) {
   const dlog=DEP.map(d=>Math.log(d)+.35*R.n()), dn=new Float64Array(M);
   const bars={}; SY.forEach(s=>bars[s]=new Array(T)); const unit=10**SC;
   const start=Date.parse('2031-01-06T00:00:00Z'); const prevClose=lp.map(x=>Math.round(Math.exp(x)*unit)); const prevDep=new Array(M).fill(null);
-  const truth={revOn,rphi,rG,pairOn,mu,reg,tau,own,beta,mk,drift:[],xs:[],stressMult,trendVar:q.trendVar,lvl:[],vm:[],his:[],hmNext:[],hiNext:[]};
+  const truth={mMem,mK,psp,plev,spr:[],revOn,rphi,rG,pairOn,mu,reg,tau,own,beta,mk,drift:[],xs:[],stressMult,trendVar:q.trendVar,lvl:[],vm:[],his:[],hmNext:[],hiNext:[]};
   for(let t=0;t<T;t++){
     const h=t%24, lvl=Math.exp(2*(pc*Math.cos(Math.PI*h/12)+ps*Math.sin(Math.PI*h/12)))*(reg[t]===2?stressMult**2:reg[t]===1?q.trendVar:1/q.trendVar);
     const vm=mk*mk*hm*lvl, sm=Math.sqrt(vm), str=reg[t]===2?.2:reg[t]===1?q.strong:q.weak;
@@ -52,7 +52,7 @@ export function makePath(seed, window=504, pr={}) {
       if(fill){ const p=bars[s][t-1]; bars[s][t]={t:tt,o:p.c,h:p.c,l:p.c,c:p.c,oDepth:p.cDepth.slice(),cDepth:p.cDepth.slice(),filled:true}; }
       else { const I=(x)=>Math.max(1,Math.round(Math.exp(x)*unit)); bars[s][t]={t:tt,o:I(o[i]),h:I(hh[i]),l:I(ll[i]),c:I(c[i]),filled:false,oDepth:hop(oD),cDepth:hop(depNew)}; }
       const own_i=e[i]+dr[i]+0; cum[i]+=own_i; xs[i]=q.revMix?mMem*xs[i]+e[i]-mK*xs[i]:rphi*xs[i]+rG*e[i]; lp[i]=c[i]; prevDep[i]=depNew[i]; }
-    truth.xs.push(Float64Array.from(xs)); spread+=clos[2]-clos[5];
+    truth.xs.push(Float64Array.from(xs)); spread+=clos[2]-clos[5]; truth.spr.push(spread);
     hm=1-.105-.855+hm*(.855+.105*zf*zf); for(let i=0;i<M;i++)hi[i]=1-.07*1.27-.877+hi[i]*(.877+.07*Math.min(14,zz[i]*zz[i]));
     truth.hmNext.push(hm); truth.hiNext.push(Float64Array.from(hi));
   }

@@ -1,0 +1,224 @@
+diff -ruN head/drift-phases.js recv/drift-phases.js
+--- head/drift-phases.js	2026-12-25 14:18:48.322733228 +0000
++++ recv/drift-phases.js	2026-12-26 19:43:11.103494380 +0000
+@@ -4,19 +4,20 @@
+ // the posterior of the drifts, the drifts and the width of the bars say how well each stretch of hours fits either phase,
+ // until both agree.
+ import { JITOSOL, SOL } from './pair.js';
++import { PULLED, readPulls } from './fair-value.js';
+ import { turned } from './trend-level.js';
+ import { SYMBOLS } from './universe.js';
+ 
+-const { exp, log, max, sqrt } = Math;
++const { exp, log, max, min, sqrt } = Math;
+ const M = SYMBOLS.length;
+ const PACK = (M * (M + 1)) / 2; // a symmetric matrix, lower triangle row by row
+ const YEAR = 8760;
+ const NU = 8; // degrees of freedom of the shocks
+ const INFORMATION = (NU + 1) / (NU + 3); // of one unit-scale Student shock about its location
+ const MARKET_INFORMATION = 0.9;
+-const NO_DRIFT = 0.25; // share of paths without any drift
++const NO_DRIFT = 0.19; // share of paths without any drift
+ // Annual drift per unit of own annual volatility, and its prior share.
+-const STRENGTHS = [[3, 0.12], [4.2, 0.29], [5.8, 0.25], [8, 0.08], [11, 0.01]];
++const STRENGTHS = [[2, 0.06], [3, 0.1], [4.2, 0.24], [5.8, 0.25], [8, 0.14], [11, 0.02]];
+ const IN_STRESS = 0.2; // what is left of a drift while the market is stressed
+ const WEAK = 0.65; // strength in the two phases outside stress, around an average of one
+ const STRONG = 1.35;
+@@ -58,7 +59,7 @@
+ 
+ // Scores and information of the drifts and the bars' log odds of a trend, summed over blocks inside or outside stress.
+ function readBlocks(vol, link) {
+-  const { n, ok, stress, odds } = vol, blocks = [];
++  const { n, ok, stress, odds } = vol, blocks = [], hours = [];
+   let block = null;
+   for (let t = 0; t < n; t++) {
+     if (!block || block.stressed !== stress[t] || block.hours === BLOCK) {
+@@ -67,9 +68,29 @@
+     }
+     block.hours++;
+     block.odds += odds[t];
+-    if (ok[t]) addHour(vol, t, link, block);
++    const hour = { block: blocks.length - 1, move: ownMove(vol, t), fresh: exp(FADING * (n - 1 - t) / 2) };
++    if (ok[t]) {
++      hour.score = new Float64Array(M);
++      hour.info = new Float64Array(PACK);
++      addHour(vol, t, link, hour);
++      for (let i = 0; i < M; i++) block.score[i] += hour.score[i];
++      for (let c = 0; c < PACK; c++) block.info[c] += hour.info[c];
++    }
++    hours.push(hour);
+   }
+-  return blocks;
++  return { blocks, hours };
++}
++
++// Own moves of one hour in units of the drift, the market taken out and a jump cut short.
++function ownMove({ r, iv, mv, beta, own }, t) {
++  const row = t * M, move = new Float64Array(M);
++  let num = 0, den = 1 / mv[t];
++  for (let i = 0; i < M; i++) { num += beta[i] / iv[row + i] * r[row + i]; den += beta[i] / iv[row + i] * beta[i]; }
++  for (let i = 0; i < M; i++) {
++    const limit = 5 * sqrt(iv[row + i]);
++    move[i] = max(-limit, min(limit, r[row + i] - beta[i] * num / den)) / sqrt(own[i] / YEAR);
++  }
++  return move;
+ }
+ 
+ // Inverse and log determinant of a positive matrix, through its Cholesky factor L and the inverse of L.
+@@ -160,20 +181,30 @@
+     pass = forward(blocks, drifts);
+   }
+   const now = blocks[blocks.length - 1].stressed ? 1 : WEAK + pass.chance[blocks.length - 1] * (STRONG - WEAK);
+-  return { mean: drifts.mean, evidence: pass.total - drifts.distance, ahead: 1 + LASTING * (now - 1) };
++  return { strength, mean: drifts.mean, evidence: pass.total - drifts.distance, ahead: 1 + LASTING * (now - 1) };
+ }
+ 
+ /** Expected log return per hour of every symbol over the coming days; link: correlation of JITOSOL's and SOL's own shocks. */
+ export function driftAhead(vol, link) {
+-  const blocks = readBlocks(vol, link), fits = STRENGTHS.map(([tau, share]) => ({ share, ...fitStrength(blocks, tau) }));
++  const { blocks, hours } = readBlocks(vol, link);
++  const fits = STRENGTHS.map(([tau, share]) => { const f = fitStrength(blocks, tau); return { ...f, tau, logWeight: log(share) + f.evidence }; });
+   // no drift at all: only the bars speak about the phases
+   const none = forward(blocks, { mean: new Float64Array(M), moments: new Float64Array(PACK) }).total;
+-  const top = fits.reduce((best, f) => max(best, f.evidence), none), mu = new Float64Array(M);
+-  let all = NO_DRIFT * exp(none - top);
+-  for (const { share, mean, evidence, ahead } of fits) {
+-    const weight = share * exp(evidence - top);
++  fits.push({ tau: 0, ahead: 1, mean: new Float64Array(M), strength: fits[2].strength, logWeight: log(NO_DRIFT) + none });
++  const { mean, all } = blend(fits, (f) => f.strength, blocks.length);
++  for (const hour of hours) hour.strength = mean[hour.block];
++  const ways = fits.map((f) => ({ logWeight: f.logWeight + log(1 - PULLED), move: f.mean.map((d) => f.ahead * d) })).concat(readPulls(hours, fits, invert));
++  return all && blend(ways, (w) => w.move, M).mean.map((x, i) => x * sqrt(vol.own[i] / YEAR));
++}
++
++// Average of what every reading says, by its weight.
++function blend(readings, say, length) {
++  const top = readings.reduce((best, r) => max(best, r.logWeight), -Infinity), mean = new Float64Array(length);
++  let all = 0;
++  for (const reading of readings) {
++    const weight = exp(reading.logWeight - top), said = say(reading);
+     all += weight;
+-    for (let i = 0; i < M; i++) mu[i] += weight * ahead * mean[i];
++    for (let i = 0; i < length; i++) mean[i] += weight * said[i];
+   }
+-  return mu.map((x, i) => x * sqrt(vol.own[i] / YEAR) / all);
++  return { mean: mean.map((x) => x / all), all };
+ }
+diff -ruN head/fair-value.js recv/fair-value.js
+--- head/fair-value.js	1970-01-01 00:00:00.000000000 +0000
++++ recv/fair-value.js	2026-12-26 19:44:40.258067923 +0000
+@@ -0,0 +1,63 @@
++// On some paths a price keeps coming back to a fair value that carries the slow drift with it. The distance is then what the
++// own moves have added up to, less what the drift has added to them: both are linear in the unknown drift, which the pull
++// itself helps to read, since a drift that is pulled along shows in the level as well as in the moves.
++const { exp, log } = Math;
++
++// Hours after which half a distance has become the new fair value, the share of it that comes back every hour, share of paths.
++const PULLS = [[400, 0.0045, 0.04], [400, 0.0065, 0.07], [400, 0.009, 0.04], [60, 0.0065, 0.04], [Infinity, 0.004, 0.02]];
++export const PULLED = PULLS.reduce((sum, pull) => sum + pull[2], 0);
++const AHEAD = 180; // hours over which the way back is averaged
++
++// Sums over the hours for one pull. hours: score and information of the drifts and the own move, all in units of the drift.
++function sumPull(hours, M, [half, speed]) {
++  const stay = 2 ** (-1 / half), info = new Float64Array(M * (M + 1) / 2), score = new Float64Array(M), away = new Float64Array(M), back = new Float64Array(M);
++  let carried = 0, fit = 0;
++  for (const hour of hours) {
++    if (hour.score) {
++      const g = hour.strength + speed * carried, k = speed * hour.fresh;
++      for (let i = 0, c = 0; i < M; i++) for (let j = 0; j <= i; j++, c++) {
++        info[c] += g * g * hour.info[c];
++        back[i] += hour.info[c] * away[j];
++        if (j < i) back[j] += hour.info[c] * away[i];
++      }
++      for (let i = 0; i < M; i++) {
++        score[i] += g * (hour.score[i] + k * back[i]);
++        fit -= k * away[i] * (hour.score[i] + 0.5 * k * back[i]);
++        back[i] = 0;
++      }
++    }
++    for (let i = 0; i < M; i++) away[i] = stay * away[i] + hour.move[i];
++    carried = stay * carried + hour.strength;
++  }
++  const rate = 1 - stay + speed;
++  return { info, score, fit, away, carried, reach: speed * (1 - exp(-rate * AHEAD)) / (rate * AHEAD) };
++}
++
++// Evidence for a strength tau of the drifts, and their mean.
++function weigh({ info, score, fit }, tau, invert) {
++  const M = score.length, mean = new Float64Array(M);
++  if (!tau) return { evidence: fit, mean };
++  const A = new Float64Array(M * M);
++  for (let i = 0, c = 0; i < M; i++) for (let j = 0; j <= i; j++, c++) A[i * M + j] = info[c];
++  for (let i = 0; i < M; i++) A[i * M + i] += 1 / (tau * tau);
++  const { inverse, logDet } = invert(A);
++  let evidence = fit - 0.5 * logDet - M * log(tau);
++  for (let i = 0; i < M; i++) {
++    for (let j = 0; j < M; j++) mean[i] += inverse[i * M + j] * score[j];
++    evidence += 0.5 * mean[i] * score[i];
++  }
++  return { evidence, mean };
++}
++
++/** Every pull with every strength of the drifts: log weight against the same strength without a pull, and the move ahead. */
++export function readPulls(hours, fits, invert) {
++  const M = hours[0].move.length, still = sumPull(hours, M, [Infinity, 0]), base = fits.map(({ tau }) => weigh(still, tau, invert).evidence), out = [];
++  for (const pull of PULLS) {
++    const sums = sumPull(hours, M, pull);
++    fits.forEach(({ tau, ahead, logWeight }, f) => {
++      const { evidence, mean } = weigh(sums, tau, invert);
++      out.push({ logWeight: logWeight + log(pull[2]) + evidence - base[f], move: mean.map((d, i) => ahead * d - sums.reach * (sums.away[i] - sums.carried * d)) });
++    });
++  }
++  return out;
++}
+diff -ruN head/index.js recv/index.js
+--- head/index.js	2026-12-25 14:18:48.322775090 +0000
++++ recv/index.js	2026-12-26 19:43:11.121706223 +0000
+@@ -227,8 +227,8 @@
+   return quantiseWeights(holder.curBook);
+ }
+ 
+-export function createStrategy() {
+-  const joint = createJointBook();
++export function createStrategy(log) {
++  const joint = createJointBook(log);
+   const estimate = createForecast(joint);
+   const execute = createExecution();
+   const baseline = createBaselineSleeve();
+diff -ruN head/joint-book.js recv/joint-book.js
+--- head/joint-book.js	2026-12-25 14:18:48.322791360 +0000
++++ recv/joint-book.js	2026-12-26 19:43:11.121883449 +0000
+@@ -12,13 +12,13 @@
+ const WARMUP = 168;
+ const WINDOW = 504; // scored hours
+ const EVERY = 12; // hours between two decisions, besides the switches of the stress regime
+-const AVERSION = 38; // risk aversion per unit of hourly variance
+-const REFERENCE = 55; // the same for the reference book, which keeps the result closer to it than an even share would
++const AVERSION = 55; // risk aversion per unit of hourly variance
++const REFERENCE = 25; // the same for the reference book, which keeps the result closer to it than an even share would
+ const HOLD = 67; // hours over which a trade has to earn its cost, growing with the cube root of the prefix
+ const WIND_DOWN = 100; // hours before the end from which trades have less and less time to pay
+ const STRESS_HOLD = 0.28;
+ const STRESS_AVERSION = 1.3;
+-const GROSS_BONUS = 4.1e-5; // per hour and unit of gross: fills the book where it adds least risk
++const GROSS_BONUS = 4.6e-5; // per hour and unit of gross: fills the book where it adds least risk
+ const LONG_RUN = 0.75; // weight of the long-run variance against the current one in the variance ahead
+ const LASTING_LIFT = 0.75; // share of the present trend level's excess variance that the coming hours keep on average
+ // Trades fill at opens, after an hour's first five-minute step. What is random in that step is every symbol's own and
+@@ -99,13 +99,14 @@
+ }
+ 
+ /** `observe` takes every closed hour, `decide` returns the target weights, or null before the warm-up is over. */
+-export function createJointBook() {
++export function createJointBook(log) {
+   const vol = createVolatility(), variance = new Float64Array(M);
+   let held = new Float64Array(M), elapsed = -1, stressed = 0;
+ 
+   function target(costs, reference) {
+     vol.fit();
+     const view = outlook(vol, forecast(vol), stressed), implied = impliedReturns(reference, view);
++    log.push({ e: elapsed, n: vol.n, s: stressed, mu: [...view.mu], im: [...implied], v: [...view.idio], b: [...view.beta], m: view.market, sh: view.shared, c: [...costs] });
+     const aversion = AVERSION * (stressed ? STRESS_AVERSION : 1) + REFERENCE;
+     const left = min(1, max(0.1, (WINDOW - elapsed) / WIND_DOWN));
+     const hold = HOLD * cbrt((vol.n + 1) / WARMUP) * left * (stressed ? STRESS_HOLD : 1);
